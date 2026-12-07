@@ -9,7 +9,7 @@ import pytest
 from app.config import settings
 from app.db import connect, init_db
 from app.tokens.forecast import forecast_redemptions
-from app.tokens.fraud import fraud_alerts, scan
+from app.tokens.fraud import alerts_by_day, fraud_alerts, scan
 from app.tokens.metrics import compute_kpis, member_balances
 from app.tokens.segments import segments
 from app.tokens.summary import summary
@@ -165,12 +165,15 @@ def test_new_device_fast_burn(ledger: Ledger) -> None:
     """Detect the 70% boundary across devices and the 24-hour boundary across days.
     Use the balance before the first new-device event and date the case there."""
     ledger.post(1, "2026-11-01T10:00:00", "purchase", 1_000)
-    first_use = ledger.post(1, "2026-11-20T10:00:00", "earn", 100, device="new")
+    first_use = ledger.post(1, "2026-11-20T10:00:00", "purchase", 100, device="new")
     burn = ledger.post(1, "2026-11-21T10:00:00", "redeem", -700)
     day = date(2026, 11, 20)
-    alert, = fraud_alerts(ledger.conn, day)
+    delivery = day + timedelta(days=1)
+    assert fraud_alerts(ledger.conn, day) == []
+    alert, = fraud_alerts(ledger.conn, delivery)
     assert alert.case_date == day
     assert alert.reasons == ["NEW_DEVICE_FAST_BURN"] and alert.evidence_tx_ids == [first_use, burn]
+    assert alerts_by_day(ledger.conn, day, delivery) == {delivery: [alert]}
 
 
 def test_dormant_reactivation(ledger: Ledger) -> None:
@@ -181,23 +184,44 @@ def test_dormant_reactivation(ledger: Ledger) -> None:
     ledger.post(1, f"{previous}T10:00:00", "purchase", 1_000)
     return_tx = ledger.post(1, f"{day}T10:00:00", "earn", 100)
     debit = ledger.post(1, "2026-11-22T10:00:00", "redeem", -600)
-    alert, = fraud_alerts(ledger.conn, day)
+    delivery = day + timedelta(days=2)
+    assert not fraud_alerts(ledger.conn, day)
+    assert not fraud_alerts(ledger.conn, day + timedelta(days=1))
+    alert, = fraud_alerts(ledger.conn, delivery)
     assert alert.case_date == day
     assert alert.reasons == ["DORMANT_REACTIVATION"] and alert.evidence_tx_ids == [return_tx, debit]
+    assert alerts_by_day(ledger.conn, day, delivery) == {delivery: [alert]}
+
+
+def test_later_debits_cannot_rewrite_an_observable_case(ledger: Ledger) -> None:
+    """A first-night dormancy hit is final even when another reason qualifies the next day.
+    Compare the one-day queues against the range scan with both nights in view."""
+    day = date(2026, 11, 20)
+    delivery = day + timedelta(days=1)
+    ledger.post(1, "2026-04-01T08:00:00", "purchase", 1_000)
+    opening = ledger.post(1, f"{day}T10:00:00", "earn", 100, device="new")
+    burn = ledger.post(1, f"{day}T15:00:00", "redeem", -600)
+    ledger.post(1, f"{delivery}T08:00:00", "redeem", -150)
+    alert, = fraud_alerts(ledger.conn, day)
+    assert alert.reasons == ["DORMANT_REACTIVATION"] and alert.evidence_tx_ids == [opening, burn]
+    assert fraud_alerts(ledger.conn, delivery) == []
+    assert alerts_by_day(ledger.conn, day, delivery) == {day: [alert]}
 
 
 def test_purchase_refund_cycle(ledger: Ledger) -> None:
     """Detect three distinct linked purchases refunded within two days each.
     The fourteen-day window spans purchases and the third refund dates the case."""
     evidence = []
-    for purchase_day, refund_day in [(6, 7), (12, 13), (20, 22)]:
+    for purchase_day, refund_day in [(6, 7), (12, 13), (20, 21)]:
         purchase = ledger.post(1, f"2026-11-{purchase_day:02d}T10:00:00", "purchase", 200)
         refund = ledger.post(1, f"2026-11-{refund_day:02d}T10:00:00", "refund", -200, ref=purchase)
         evidence.extend([purchase, refund])
-    day = date(2026, 11, 22)
-    alert, = scan(ledger.conn, date(2026, 11, 1), day)
+    day = date(2026, 11, 21)
+    assert fraud_alerts(ledger.conn, day - timedelta(days=1)) == []
+    alert, = fraud_alerts(ledger.conn, day)
     assert alert.case_date == day
     assert alert.reasons == ["PURCHASE_REFUND_CYCLE"] and alert.evidence_tx_ids == evidence
+    assert alerts_by_day(ledger.conn, date(2026, 11, 1), day) == {day: [alert]}
 
 
 @pytest.mark.parametrize("size", [3, 4, 5])
@@ -344,5 +368,5 @@ def test_summary_matches_kpis_forecast_and_snapshot_queue(ledger: Ledger) -> Non
     result_forecast = forecast_redemptions(ledger.conn, snapshot)
     assert result.numbers["projected_redemptions_rt"] == sum(point.redeemed_rt for point in result_forecast.projection)
     assert result.numbers["alerts_yesterday"] == 1
-    assert len(fraud_alerts(ledger.conn, day)) == 2
+    assert len(fraud_alerts(ledger.conn, day)) == result.numbers["alerts_yesterday"]
     assert "1,101 RT" in result.text and "300 RT" in result.text and result.mock is False

@@ -29,6 +29,7 @@ class AnomalyAlert(BaseModel):
     case_date: date
     score: float  # Higher scores indicate more unusual member-days.
     reasons: list[str]
+    method: str = "Retrospective exploration only. IsolationForest fits and scores the same window (90 days by default)."
 
 
 def _member_days(conn: Connection, start: date, as_of: date) -> pd.DataFrame:
@@ -125,6 +126,7 @@ def anomaly_eval(conn: Connection, as_of: date, top_n: int = 20) -> dict[str, in
     return {
         "top_n": top_n,
         "alerts": len(alerts),
+        "matched_alerts": matched,
         "precision_at_top_n": matched / len(alerts) if alerts else None,
         "recall_tuned": tuned_hits / len(truth[0]) if truth[0] else None,
         "recall_holdout": holdout_hits / len(truth[1]) if truth[1] else None,

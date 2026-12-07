@@ -45,17 +45,26 @@ class _Transaction(NamedTuple):
 
 @dataclass
 class _Case:
+    observed: date
     reasons: set[str] = field(default_factory=set)
     evidence: dict[str, int] = field(default_factory=dict)
 
 
-_Cases = defaultdict[tuple[str, date], _Case]
+_Cases = dict[tuple[str, date], _Case]
 
 
-def _record(cases: _Cases, member: str, day: date, reason: str, rows: Iterable[_Transaction]) -> None:
-    """Add a hit and merge its evidence into the corresponding member-day.
-    Each evidence transaction contributes to RT at risk once per case."""
-    case = cases[member, day]
+def _record(
+    cases: _Cases, member: str, day: date, reason: str, rows: Iterable[_Transaction],
+    *, observed: date | None = None,
+) -> None:
+    """Combine the reasons available on a case's first observable evening.
+    A later hit cannot rewrite or reissue the alert already sent for this member-day."""
+    observed = observed or day
+    case = cases.get((member, day))
+    if case is None or observed < case.observed:
+        case = cases[member, day] = _Case(observed)
+    if observed != case.observed:
+        return
     case.reasons.add(reason)
     case.evidence.update((row.tx_id, row.amount) for row in rows)
 
@@ -102,9 +111,13 @@ def _burn_windows(
             for reason, duration, percent in windows:
                 first = bisect_left(debit_positions, i)
                 stop = bisect_right(debit_times, row.ts + duration)
-                burned = totals[stop] - totals[first]
-                if burned >= 500 and 100 * burned >= percent * balance:
-                    _record(cases, row.member_id, day, reason, [row, *debits[first:stop]])
+                required = max(500, (percent * balance + 99) // 100)
+                crossing = bisect_left(totals, totals[first] + required, first + 1, stop + 1)
+                if crossing <= stop:
+                    observed = debits[crossing - 1].ts.date()
+                    # Include supporting spend through this evening, within the rule's time window.
+                    stop = bisect_left(debit_times, pd.Timestamp(observed + _DAY), crossing, stop)
+                    _record(cases, row.member_id, day, reason, [row, *debits[first:stop]], observed=observed)
         devices.add(row.device_id)
         balance += row.amount
 
@@ -204,19 +217,20 @@ def _transfer_rings(ledger: pd.DataFrame, start: date, end: date, cases: _Cases)
                             _record(cases, leg.member_id, day, "TRANSFER_RING", legs)
 
 
-def _scan(conn: Connection, start: date, end: date, as_of: date) -> list[FraudAlert]:
-    """Read the snapshot and rank all detected cases in an inclusive date range.
-    Allow up to two days of follow-through after a case day within the snapshot."""
+def _scan(conn: Connection, start: date, end: date, as_of: date) -> dict[date, list[FraudAlert]]:
+    """Rank uncapped cases by the evening their evidence first meets a rule.
+    Burn windows can open two days before delivery, so check those pattern dates too."""
     end = min(end, as_of - _DAY)
     if end < start:
-        return []
+        return {}
     ledger = pd.read_sql_query("""
         SELECT tx_id, member_id, ts, type AS kind, amount, ref_tx_id, counterparty_id, device_id
         FROM token_tx WHERE ts < ? ORDER BY member_id, ts, tx_id
-    """, conn, params=(min(end + 3 * _DAY, as_of).isoformat(),), parse_dates=["ts"])
+    """, conn, params=((end + _DAY).isoformat(),), parse_dates=["ts"])
 
-    cases: _Cases = defaultdict(_Case)
-    in_range = ledger["ts"].between(pd.Timestamp(start), pd.Timestamp(end + _DAY), inclusive="left")
+    cases: _Cases = {}
+    pattern_start = start - 2 * _DAY
+    in_range = ledger["ts"] >= pd.Timestamp(pattern_start)
     active = ledger.loc[in_range, "member_id"]
     for _, group in ledger[ledger["member_id"].isin(active)].groupby("member_id", sort=False):
         rows = list(map(_Transaction._make, group.itertuples(index=False, name=None)))
@@ -225,14 +239,16 @@ def _scan(conn: Connection, start: date, end: date, as_of: date) -> list[FraudAl
             i for i, row in enumerate(rows)
             if row.kind in {"redeem", "transfer_out"} and row.amount < 0
         ]
-        _velocity([rows[i] for i in debit_positions], start, end, cases)
-        _burn_windows(rows, debit_positions, start, end, cases)
-        _refund_cycles(rows, start, end, cases)
-    _transfer_rings(ledger, start, end, cases)
+        _velocity([rows[i] for i in debit_positions], pattern_start, end, cases)
+        _burn_windows(rows, debit_positions, pattern_start, end, cases)
+        _refund_cycles(rows, pattern_start, end, cases)
+    _transfer_rings(ledger, pattern_start, end, cases)
 
     # BR10: these cases go to an analyst for review. They do not block transactions.
     ranked = []
     for (member, day), case in cases.items():
+        if case.observed < start:
+            continue
         reasons = [reason for reason in _WEIGHTS if reason in case.reasons]
         score = 1 - prod(1 - _WEIGHTS[reason] for reason in reasons)
         risk = sum(-amount for amount in case.evidence.values() if amount < 0)
@@ -240,15 +256,32 @@ def _scan(conn: Connection, start: date, end: date, as_of: date) -> list[FraudAl
             member_id=member, case_date=day, score=score, reasons=reasons,
             evidence_tx_ids=sorted(case.evidence),
         )
-        ranked.append((day, -score, -risk, member, alert))
+        ranked.append((case.observed, -score, -risk, member, day, alert))
     _LOG.debug("Scored %d token fraud cases for %s through %s", len(ranked), start, end)
-    return [alert for *_, alert in sorted(ranked)]
+    demand: dict[date, list[FraudAlert]] = {}
+    for observed, *_, alert in sorted(ranked):
+        demand.setdefault(observed, []).append(alert)
+    return demand
+
+
+def _review_queue(cases: list[FraudAlert], limit: int) -> list[FraudAlert]:
+    """Keep the highest-ranked case per member within one evening's capacity.
+    Two pattern dates for the same member can become observable on the same day."""
+    seen: set[str] = set()
+    queue = []
+    for alert in cases:
+        if len(queue) >= limit:
+            break
+        if alert.member_id not in seen:
+            queue.append(alert)
+            seen.add(alert.member_id)
+    return queue
 
 
 def _daily_alerts(conn: Connection, day: date, limit: int, as_of: date) -> list[FraudAlert]:
     """Return a snapshot's daily review queue up to the requested capacity.
     Share capacity handling between the public queue and executive summary."""
-    return _scan(conn, day, day, as_of)[:limit] if limit > 0 else []
+    return alerts_by_day(conn, day, day, limit, as_of=as_of).get(day, [])
 
 
 def fraud_alerts(conn: Connection, day: date, limit: int = settings.analyst_capacity) -> list[FraudAlert]:
@@ -258,9 +291,9 @@ def fraud_alerts(conn: Connection, day: date, limit: int = settings.analyst_capa
 
 
 def scan(conn: Connection, start: date, end: date) -> list[FraudAlert]:
-    """Return all cases in the inclusive date range up to the configured snapshot.
-    Range scans keep all cases for evaluation and rank them within each day."""
-    return _scan(conn, start, end, settings.as_of)
+    """Return every case first observable in the inclusive date range.
+    Preserve the daily ordering before member deduplication and the capacity cut."""
+    return [case for cases in _scan(conn, start, end, settings.as_of).values() for case in cases]
 
 
 def alerts_by_day(
@@ -272,10 +305,4 @@ def alerts_by_day(
     if limit <= 0:
         return {}
 
-    # Grouping takes O(alerts) time and retains at most limit alerts per day.
-    queues: dict[date, list[FraudAlert]] = {}
-    for alert in _scan(conn, start, end, as_of):
-        queue = queues.setdefault(alert.case_date, [])
-        if len(queue) < limit:
-            queue.append(alert)
-    return queues
+    return {day: _review_queue(cases, limit) for day, cases in _scan(conn, start, end, as_of).items()}

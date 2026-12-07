@@ -11,7 +11,7 @@ from app.config import settings
 from app.observability import Tracer
 from app.tokens.breakage import cohort_breakage
 from app.tokens.forecast import forecast_redemptions
-from app.tokens.fraud import alerts_by_day
+from app.tokens.fraud import _review_queue, _scan
 from app.tokens.metrics import compute_kpis
 from app.tokens.segments import segments
 from app.tokens.summary import summary
@@ -23,11 +23,14 @@ class HealthReport(BaseModel):
     as_of: date
     batch_runtime_ms: dict[str, float]
     analyst_capacity: int
+    detected_cases_per_day: dict[date, int]
     alerts_per_day: dict[date, int]
     mean_alerts_per_day: float
     max_alerts_per_day: int
     days_at_capacity: int
     fixture_precision: float | None
+    fixture_true_positives: int
+    fixture_alerts_evaluated: int
     precision_label: Literal["fixture precision (planted cases)"] = "fixture precision (planted cases)"
     transaction_mix_last_30_days: dict[str, float]
     transaction_mix_prior_90_days: dict[str, float]
@@ -85,17 +88,21 @@ def token_health(conn: Connection, as_of: date) -> HealthReport:
         with tracer.stage(operation.__name__):
             operation(conn, as_of)
     with tracer.stage("alerts_by_day"):
-        queues = alerts_by_day(conn, start, end, capacity, as_of=as_of)
+        demand = _scan(conn, start, end, as_of)
+        queues = {day: _review_queue(cases, capacity) for day, cases in demand.items()}
 
     days = [start + timedelta(days=offset) for offset in range(30)]
+    detected = {day: len(demand.get(day, [])) for day in days}
     daily_counts = {day: len(queues.get(day, [])) for day in days}
     at_capacity = sum(count == capacity for count in daily_counts.values()) if capacity > 0 else 0
+    queued = {(alert.member_id, alert.case_date.isoformat()) for queue in queues.values() for alert in queue}
+    first_case = min((day for _, day in queued), default=start.isoformat())
     truth = {tuple(row) for row in conn.execute("""
         SELECT DISTINCT case_member_id, case_date FROM fraud_truth
         WHERE case_date >= ? AND case_date < ?
-    """, (start.isoformat(), as_of.isoformat()))}
-    queued = {(alert.member_id, day.isoformat()) for day, queue in queues.items() for alert in queue}
-    precision = len(queued & truth) / len(queued) if queued else None
+    """, (first_case, as_of.isoformat()))}
+    hits = len(queued & truth)
+    precision = hits / len(queued) if queued else None
     recent, baseline = _transaction_mixes(conn, start, as_of)
     psi = _psi(recent, baseline) if any(recent.values()) and any(baseline.values()) else None
     drift = psi is not None and psi > 0.2
@@ -116,9 +123,10 @@ def token_health(conn: Connection, as_of: date) -> HealthReport:
 
     return HealthReport(
         as_of=as_of, batch_runtime_ms=tracer.stage_ms, analyst_capacity=capacity,
-        alerts_per_day=daily_counts, mean_alerts_per_day=mean(daily_counts.values()),
+        detected_cases_per_day=detected, alerts_per_day=daily_counts, mean_alerts_per_day=mean(daily_counts.values()),
         max_alerts_per_day=max(daily_counts.values()), days_at_capacity=at_capacity,
-        fixture_precision=precision, transaction_mix_last_30_days=recent,
+        fixture_precision=precision, fixture_true_positives=hits, fixture_alerts_evaluated=len(queued),
+        transaction_mix_last_30_days=recent,
         transaction_mix_prior_90_days=baseline, transaction_mix_psi=psi,
         transaction_mix_drift=drift, warnings=warnings,
     )
