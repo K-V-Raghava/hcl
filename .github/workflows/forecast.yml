@@ -2,14 +2,17 @@
 name: D1 forecast gate
 
 "on":
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ["app/forecast/**", "tests/forecast/**", "evaluation/test_forecast_gate.py",
-            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**"]
+            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**",
+            ".github/workflows/forecast.yml"]
   pull_request:
     branches: [main]
     paths: ["app/forecast/**", "tests/forecast/**", "evaluation/test_forecast_gate.py",
-            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**"]
+            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**",
+            ".github/workflows/forecast.yml"]
 
 jobs:
   forecast:
