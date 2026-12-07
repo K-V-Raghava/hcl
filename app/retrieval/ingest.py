@@ -135,6 +135,8 @@ def ingest(conn: sqlite3.Connection, docs_dir: Path) -> int:
                     raise DocFormatError(f"{path}: duplicate chunk ID {chunk_id}")
                 chunks[chunk_id] = {**metadata, "chunk_id": chunk_id, "section": heading, "text": text}
 
+    if not chunks:  # an empty or wrong folder must not wipe the live index
+        raise DocFormatError(f"No policy sections found in {docs_dir}; the existing index was kept")
     # A savepoint also keeps the refresh atomic on autocommit connections.
     conn.execute("SAVEPOINT policy_ingest")
     try:

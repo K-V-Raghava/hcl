@@ -202,3 +202,12 @@ def test_repository_docs_smoke(tmp_path: Path) -> None:
         chunk_count = ingest(conn, docs)
         assert chunk_count >= doc_count
         assert conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0] == chunk_count
+
+
+def test_ingest_rejects_an_empty_corpus(indexed_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """An empty docs folder raises and leaves the live index untouched.
+    Otherwise a wrong DOCS_DIR would silently make every policy question abstain."""
+    before = indexed_db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    with pytest.raises(DocFormatError):
+        ingest(indexed_db, tmp_path)
+    assert indexed_db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == before > 0
