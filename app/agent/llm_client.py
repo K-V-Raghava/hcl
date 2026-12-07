@@ -47,6 +47,8 @@ def complete_json(system: str, user: str, schema: type[BaseModel], mock: Callabl
     global _call_count
     start = time.perf_counter()
     if settings.mock_llm:
+        if settings.mock_llm_latency_ms:  # blocks the thread exactly as a provider SDK call would
+            time.sleep(settings.mock_llm_latency_ms / 1000)
         raw = mock()
         model, tokens_in, tokens_out = "mock", estimate_tokens(system + user), estimate_tokens(json.dumps(raw))
     else:

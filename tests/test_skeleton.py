@@ -105,6 +105,29 @@ def test_tracer_records_stages_and_metrics():
     assert summary["requests"] >= 1 and summary["by_status"]["answered"] >= 1
 
 
+def test_metrics_counters_and_http_routes():
+    """Counters add up and per-route HTTP stats report count, percentiles and error classes."""
+    metrics = observability.Metrics(window=3)
+    metrics.incr("cache_hit:policy")
+    metrics.incr("cache_hit:policy", 2)
+    for ms, code in [(10.0, 200), (20.0, 404), (30.0, 500), (40.0, 200)]:  # window 3 keeps the last three
+        metrics.record_http("/tokens/kpis", code, ms)
+    summary = metrics.summary()
+    assert summary["counters"] == {"cache_hit:policy": 3}
+    assert summary["http"]["/tokens/kpis"] == {"count": 3, "p50_ms": 30.0, "p95_ms": 40.0,
+                                                "errors_4xx": 1, "errors_5xx": 1}
+    assert summary["uptime_s"] >= 0 and summary["cpu_s"] > 0 and summary["threads"] >= 1
+
+
+def test_mock_latency_simulates_a_provider(monkeypatch):
+    """MOCK_LLM_LATENCY_MS makes a mock call wait like a real provider (for capacity tests)."""
+    waits: list[float] = []
+    monkeypatch.setattr(llm_client.time, "sleep", waits.append)
+    monkeypatch.setattr(llm_client, "settings", dataclasses.replace(settings, mock_llm=True, mock_llm_latency_ms=300))
+    llm_client.complete_json("s", "u", Label, lambda: {"intent": "policy"})
+    assert waits == [0.3]
+
+
 def test_estimate_cost_uses_configured_prices(monkeypatch):
     """Cost is None without prices and tokens x price when prices are set."""
     monkeypatch.setattr(observability, "settings", dataclasses.replace(settings, price_in_per_m=None, price_out_per_m=None))

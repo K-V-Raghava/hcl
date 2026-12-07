@@ -91,6 +91,9 @@ class Metrics:
         self.traces: deque[tuple[Trace, str]] = deque(maxlen=window)
         self.counters: Counter[str] = Counter()  # e.g. "llm_error:timeout", "claim_stripped:off_topic", "cache_hit:policy"
         self._lock = threading.Lock()  # requests run on worker threads while /metrics reads on the event loop
+        self.http: dict[str, deque[tuple[float, int]]] = {}  # route template -> recent (ms, status code)
+        self.window = window
+        self.started = time.time()
 
     def incr(self, name: str, amount: int = 1) -> None:
         """Count a named event since start; shown under "counters" in /metrics.
@@ -104,18 +107,36 @@ class Metrics:
         with self._lock:
             self.traces.append((trace, status))
 
+    def record_http(self, route: str, status_code: int, ms: float) -> None:
+        """Add one HTTP request's latency and status under its route template (e.g. "/tokens/alerts").
+        Called by the API middleware for every request, so analytics endpoints are measured too."""
+        with self._lock:
+            self.http.setdefault(route, deque(maxlen=self.window)).append((ms, status_code))
+
+    def _http_summary(self, http: dict[str, list[tuple[float, int]]]) -> dict:
+        """Per-route request count, p50/p95 latency and 4xx/5xx counts from a copied window.
+        e.g. {"/tokens/kpis": {"count": 3, "p50_ms": 1.1, "p95_ms": 108.0, "errors_4xx": 0, "errors_5xx": 0}}."""
+        return {route: {"count": len(rows),
+                        "p50_ms": _percentile([ms for ms, _ in rows], 0.5),
+                        "p95_ms": _percentile([ms for ms, _ in rows], 0.95),
+                        "errors_4xx": sum(400 <= code < 500 for _, code in rows),
+                        "errors_5xx": sum(code >= 500 for _, code in rows)}
+                for route, rows in sorted(http.items())}
+
     def summary(self) -> dict:
         """Aggregate latency (p50/p95 overall and per stage), status counts, tokens, cost and memory.
         Served at /metrics; e.g. {"requests": 12, "latency_ms": {"p50": 40.1, "p95": 61.0}, ...}."""
         with self._lock:  # copy first so a request finishing mid-summary can't change the window
             window, counters = list(self.traces), dict(self.counters)
+            http = {route: list(rows) for route, rows in self.http.items()}
         traces = [t for t, _ in window]
         stages: dict[str, list[float]] = {}
         for t in traces:
             for name, ms in t.stage_ms.items():
                 stages.setdefault(name, []).append(ms)
         costs = [t.est_cost_usd for t in traces if t.est_cost_usd is not None]
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        peak = usage.ru_maxrss
         peak_mb = peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024  # bytes on macOS, KB on Linux
         return {
             "requests": len(traces),
@@ -130,6 +151,10 @@ class Metrics:
             "peak_memory_mb": round(peak_mb, 1),
             "db_size_mb": round(settings.db_path.stat().st_size / 1e6, 2) if settings.db_path.exists() else None,
             "counters": counters,
+            "http": self._http_summary(http),
+            "uptime_s": round(time.time() - self.started, 1),
+            "cpu_s": round(usage.ru_utime + usage.ru_stime, 2),  # user + system CPU since start
+            "threads": threading.active_count(),  # event loop + threadpool workers in use so far
         }
 
 

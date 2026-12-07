@@ -48,6 +48,8 @@ class Settings:
     # Mock when asked to, or when no key is configured (DESIGN.md section 13), so a missing key never crashes the demo.
     mock_llm: bool = _flag("MOCK_LLM", True) or not os.getenv("LLM_API_KEY", "").strip()
     llm_timeout_s: float = float(os.getenv("LLM_TIMEOUT_S", "10"))
+    # Capacity tests only: mock replies wait this long, like a real provider call (0 = instant).
+    mock_llm_latency_ms: int = int(os.getenv("MOCK_LLM_LATENCY_MS", "0"))
     price_in_per_m: float | None = _optional_float("PRICE_IN_PER_M")
     price_out_per_m: float | None = _optional_float("PRICE_OUT_PER_M")
     cost_per_rt_usd: float = float(os.getenv("COST_PER_RT_USD", "0.01"))  # assumption, see DESIGN.md BR9
