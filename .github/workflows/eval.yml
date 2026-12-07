@@ -1,0 +1,33 @@
+# Run offline unit tests and the evaluation release gate for main.
+name: Evaluation gate
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MOCK_LLM: "true"
+    steps:
+      # Get the exact revision under test.
+      - uses: actions/checkout@v4
+      # Install the project's Python version and cache pip downloads.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      # Install the pinned project dependencies.
+      - run: pip install -r requirements.txt
+      # Build the synthetic ledger for the integration environment.
+      - run: python -m app.data.generate
+      # Index the synthetic policy documents.
+      - run: python -m app.retrieval.ingest
+      # Run unit tests before the release gate.
+      - run: pytest -q
+      # Compare evaluation results with the release thresholds.
+      - run: pytest evaluation/ -q
