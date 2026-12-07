@@ -5,6 +5,7 @@ import logging
 import os
 from datetime import date, timedelta
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pandas as pd
@@ -90,7 +91,9 @@ def _show_answer(reply: dict) -> None:
 
 def _concierge(client: httpx.Client, member_id: str) -> None:
     """Show the selected member's session and submit chat or demo questions.
-    Keep separate histories when the sidebar identity changes."""
+    Reuse the Streamlit session ID and keep each member's history separate."""
+    if "session_id" not in st.session_state:
+        st.session_state.session_id = uuid4().hex
     turns = st.session_state.setdefault("turns_by_member", {}).setdefault(member_id, [])
     history = st.container()
     with history:
@@ -111,7 +114,8 @@ def _concierge(client: httpx.Client, member_id: str) -> None:
             with st.chat_message("assistant"):
                 reply = _api(
                     client, "POST", "/concierge/ask",
-                    json={"question": question}, headers={"X-Demo-Member": member_id},
+                    json={"question": question, "session_id": st.session_state.session_id},
+                    headers={"X-Demo-Member": member_id},
                 )
                 if reply is not None:
                     turns.append((question, reply))
@@ -142,8 +146,56 @@ def _redemptions(forecast: dict) -> None:
     st.caption(f"Method: {forecast['method']} · Backtest WAPE: {_number(forecast['wape'], '.1%')}")
 
 
+def _breakage_panel(report: dict) -> None:
+    """Show realised expiry by issuance cohort and label the projection as an estimate.
+    Build the cohort table from the report's JSON fields."""
+    st.subheader("Token breakage")
+    _tiles([
+        ("Realised closed-cohort rate", _number(report["closed_cohort_breakage_rate"], ".1%")),
+        ("Future breakage estimate", _number(report["estimated_future_breakage_rt"], ",d", " RT")),
+    ], width=2)
+    cohorts = pd.DataFrame(report["cohorts"])
+    if not cohorts.empty:
+        st.bar_chart(
+            cohorts.assign(breakage_percent=cohorts["breakage_rate"] * 100),
+            x="month", y="breakage_percent", x_label="Issuance month", y_label="Realised breakage (%)", height=210,
+        )
+        st.dataframe(cohorts, hide_index=True, use_container_width=True)
+
+
+def _health_panel(report: dict) -> None:
+    """Show D3 runtimes, daily review load, fixture precision and mix drift.
+    Include the number of observed days and alerts alongside the comparisons."""
+    st.subheader("D3 health")
+    daily = report["alerts_per_day"]
+    alerts = sum(daily.values())
+    capacity = report["analyst_capacity"]
+    _tiles([
+        ("Mean alerts per day", _number(report["mean_alerts_per_day"], ".1f")),
+        ("Peak alerts per day", report["max_alerts_per_day"]),
+        ("Days at capacity", f"{report['days_at_capacity']} / {len(daily)}"),
+        ("Analyst capacity per day", capacity),
+        ("Fixture precision", _number(report["fixture_precision"], ".1%")),
+        ("Transaction-mix PSI", _number(report["transaction_mix_psi"], ".3f")),
+    ], width=3)
+    st.caption(f"{alerts} alerts across {len(daily)} days. Fixture precision uses these alerts and planted cases.")
+    drift = "flagged" if report["transaction_mix_drift"] else "within threshold"
+    if report["transaction_mix_psi"] is None:
+        drift = "unavailable"
+    st.caption(f"PSI drift {drift}. Alert threshold > 0.20, comparing the last 30 days with the prior 90 days.")
+    workload = pd.DataFrame({"Alerts": pd.Series(daily, dtype=int), "Capacity": capacity}).rename_axis("Day")
+    if not workload.empty:
+        workload.index = pd.to_datetime(workload.index)
+        st.line_chart(workload, height=200, y_label="Alerts per day")
+    for warning in report["warnings"]:
+        st.warning(warning)
+    st.caption("Batch runtimes")
+    runtimes = pd.Series(report["batch_runtime_ms"], name="Milliseconds", dtype=float).rename_axis("Operation")
+    st.dataframe(runtimes, use_container_width=True)
+
+
 def _token_health(client: httpx.Client) -> None:
-    """Show the token snapshot, projection, segments and summary.
+    """Show the token snapshot, forecast, segments, summary, breakage and D3 health.
     Fetch each panel from its dedicated analytics endpoint."""
     kpis = _api(client, "GET", "/tokens/kpis")
     if kpis is not None:
@@ -179,10 +231,43 @@ def _token_health(client: httpx.Client) -> None:
         st.subheader("Executive summary")
         st.write(summary["text"])
 
+    breakage = _api(client, "GET", "/tokens/breakage")
+    if breakage is not None:
+        _breakage_panel(breakage)
+
+    health = _api(client, "GET", "/tokens/health")
+    if health is not None:
+        _health_panel(health)
+
+
+def _anomaly_report(client: httpx.Client) -> None:
+    """Show retrospective rankings and fixture evaluation for the same ranking size.
+    Include actual samples in the precision and recall denominators."""
+    with st.expander("Anomaly model (retrospective, report-only)"):
+        top_n = 20
+        alerts = _api(client, "GET", "/tokens/anomalies", params={"top_n": top_n})
+        if alerts:
+            st.dataframe(pd.DataFrame(alerts), hide_index=True, use_container_width=True)
+        elif alerts == []:
+            st.caption("No anomaly scores for this snapshot.")
+
+        report = _api(client, "GET", "/tokens/anomalies/eval", params={"top_n": top_n})
+        if report is not None:
+            precision = report["precision_at_top_n"]
+            matched = round(precision * report["alerts"]) if precision is not None else 0
+            _tiles([
+                (f"Precision at {top_n} · {matched}/{report['alerts']}", _number(precision, ".1%")),
+                (f"Tuned recall · {report['tuned_hits']}/{report['tuned_cases']}",
+                 _number(report["recall_tuned"], ".1%")),
+                (f"Holdout recall · {report['holdout_hits']}/{report['holdout_cases']}",
+                 _number(report["recall_holdout"], ".1%")),
+            ], width=3)
+            st.caption("Evaluation uses unique planted member-days.")
+
 
 def _fraud_alerts(client: httpx.Client, as_of: date) -> None:
-    """Show a day's analyst queue with a reason and evidence for each alert.
-    Start on the last day of ledger history."""
+    """Show a day's analyst queue and a separate retrospective anomaly report.
+    Start the queue on the last day of ledger history."""
     day = st.date_input("Alert date", value=as_of - timedelta(days=1))
     st.caption("Planted cases fall between 2026-09-01 and 2026-11-30.")
     st.info("Alerts go to an analyst. Nothing is blocked automatically.")
@@ -199,11 +284,16 @@ def _fraud_alerts(client: httpx.Client, as_of: date) -> None:
         ]), hide_index=True, use_container_width=True)
     elif alerts == []:
         st.caption("No alerts for this date.")
+    _anomaly_report(client)
 
 
-def _ops(client: httpx.Client) -> None:
-    """Show recent concierge telemetry and current process resources.
-    Include the unformatted metrics response for inspection."""
+def _ops(client: httpx.Client, mock_llm: bool) -> None:
+    """Show LLM mode, process resources and request telemetry.
+    Include route-level performance and counters alongside concierge traces."""
+    if mock_llm:
+        st.warning("MOCK LLM mode · Simulated replies")
+    else:
+        st.info("LLM mode · Real")
     metrics = _api(client, "GET", "/metrics")
     if metrics is None:
         return
@@ -218,11 +308,33 @@ def _ops(client: httpx.Client) -> None:
         ("Estimated cost", "price not configured" if cost is None else _number(cost, ".6f", " USD")),
         ("Peak memory", _number(metrics["peak_memory_mb"], ",.1f", " MB")),
         ("DB size", _number(metrics["db_size_mb"], ",.2f", " MB")),
+        ("Uptime", _number(metrics["uptime_s"], ",.1f", " s")),
+        ("CPU time", _number(metrics["cpu_s"], ",.2f", " s")),
+        ("Threads", metrics["threads"]),
     ], width=4)
     if metrics["stage_p95_ms"]:
         st.subheader("p95 latency by stage")
         stages = pd.Series(metrics["stage_p95_ms"], name="Milliseconds").rename_axis("Stage")
         st.bar_chart(stages, height=220)
+    if metrics["http"]:
+        st.subheader("HTTP latency and errors by route")
+        http = pd.DataFrame.from_dict(metrics["http"], orient="index").rename_axis("Route")
+        st.dataframe(http, use_container_width=True)
+
+    st.subheader("Counters")
+    counters = dict.fromkeys((
+        "cache_hit:analytics", "cache_miss:analytics", "cache_hit:policy", "cache_miss:policy",
+        "conflict_flagged", "memory_used",
+    ), 0)
+    prefixes = ("cache_hit:", "cache_miss:", "llm_error:", "claim_stripped:")
+    counters.update({
+        name: count for name, count in metrics["counters"].items()
+        if name in counters or name.startswith(prefixes)
+    })
+    for prefix in ("llm_error:", "claim_stripped:"):
+        if not any(name.startswith(prefix) for name in counters):
+            counters[f"{prefix}*"] = 0
+    st.dataframe(pd.Series(counters, name="Count").rename_axis("Event"), use_container_width=True)
     with st.expander("Raw metrics"):
         st.json(metrics)
 
@@ -254,7 +366,7 @@ def main() -> None:
         else:
             st.error("Database missing. Run the generator first.")
         with ops:
-            _ops(client)
+            _ops(client, mock_llm=health["mock_llm"])
 
 
 if __name__ == "__main__":

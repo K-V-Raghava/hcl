@@ -1,12 +1,16 @@
 # Read-only FastAPI endpoints for the concierge, token analytics and service metrics.
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import closing
+from contextlib import AbstractContextManager, asynccontextmanager, closing, suppress
 from datetime import date, timedelta
+from functools import partial
 from sqlite3 import Connection
+from threading import Lock
 from typing import Annotated, TypeVar, cast
 from uuid import uuid4
 
@@ -18,7 +22,7 @@ from pydantic import BeforeValidator
 
 from app.agent.concierge import answer
 from app.agent.llm_client import call_count
-from app.config import settings
+from app.config import _flag, settings
 from app.db import connect
 from app.observability import METRICS
 from app.schemas import (
@@ -33,29 +37,51 @@ from app.schemas import (
     Summary,
     TokenKPIs,
 )
+from app.tokens.anomaly import AnomalyAlert, anomalies, anomaly_eval
+from app.tokens.breakage import BreakageReport, cohort_breakage
 from app.tokens.forecast import forecast_redemptions
 from app.tokens.fraud import fraud_alerts
+from app.tokens.health import HealthReport, token_health
 from app.tokens.metrics import compute_kpis
 from app.tokens.segments import segments
 from app.tokens.summary import summary
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-app = FastAPI(title="GRI Resort Intelligence")
-
 _Result = TypeVar("_Result")
+_ConnectionFactory = Callable[[], AbstractContextManager[Connection]]
 _analytics_cache: dict[tuple[str, date, date | None, int | None], object] = {}
+_analytics_lock = Lock()
 _cache_capacity = 128
 
 
-async def get_conn() -> AsyncIterator[Connection]:
-    """Yield a read-only connection for one request and close it at teardown.
-    Async dependencies and handlers keep SQLite on the thread that opened it."""
-    with closing(connect(readonly=True)) as conn:
-        yield conn
+async def get_conn() -> _ConnectionFactory:
+    """Provide a factory for a read-only analytics connection.
+    The worker enters and closes the context on its own thread."""
+    path = settings.db_path
+    return lambda: closing(connect(path, readonly=True))
 
 
-_DB = Annotated[Connection, Depends(get_conn)]
+_DB = Annotated[_ConnectionFactory, Depends(get_conn)]
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Schedule cache warming when enabled and yield immediately to serve requests.
+    Cancel any remaining warming on shutdown."""
+    if not _flag("WARM_CACHE", True):
+        yield
+        return
+    warmup = asyncio.create_task(_warm_analytics(await get_conn()))
+    try:
+        yield
+    finally:
+        warmup.cancel()
+        with suppress(asyncio.CancelledError):
+            await warmup
+
+
+app = FastAPI(title="GRI Resort Intelligence", lifespan=_lifespan)
 
 
 def _error(
@@ -82,12 +108,16 @@ async def _request_id(
     """Attach a short ID to each HTTP response and log unhandled failures.
     Catch unexpected errors here so even a 500 carries the request ID header."""
     request.state.request_id = uuid4().hex[:12]
+    start = time.perf_counter()
     try:
         response = await call_next(request)
     except Exception:
         logger.exception("Unhandled API error for request %s", request.state.request_id)
         response = _error(request, 500, "internal", "An internal error occurred.")
     response.headers["X-Request-ID"] = request.state.request_id
+    route = request.scope.get("route")  # the template, e.g. /tokens/alerts, keeps the metric set small
+    METRICS.record_http(getattr(route, "path", "unmatched"), response.status_code,
+                        round((time.perf_counter() - start) * 1000, 2))
     return response
 
 
@@ -133,36 +163,56 @@ def _iso_day(value: object) -> object:
     return value
 
 
-def _cached(
-    route: str, load: Callable[[], _Result], *, day: date | None = None, limit: int | None = None
+def _analytics_in_worker(
+    open_conn: _ConnectionFactory, load: Callable[[Connection, date], _Result], as_of: date
+) -> _Result:
+    """Compute one analytics result with a read-only SQLite connection.
+    The connection is opened, used and closed on the same worker thread."""
+    with open_conn() as conn:
+        return load(conn, as_of)
+
+
+async def _cached(
+    route: str, open_conn: _ConnectionFactory, load: Callable[[Connection, date], _Result],
+    *, day: date | None = None, limit: int | None = None,
 ) -> _Result:
     """Reuse computed analytics for a snapshot and query filters.
-    Restart the API after regenerating the ledger to refresh cached results."""
-    key = (route, settings.as_of, day, limit)
-    if key not in _analytics_cache:
-        result = load()
+    Run misses in the worker pool and release the cache lock during computation."""
+    as_of = settings.as_of
+    key = (route, as_of, day, limit)
+    with _analytics_lock:
+        if key in _analytics_cache:
+            METRICS.incr("cache_hit:analytics")
+            return cast(_Result, _analytics_cache[key])
+
+    METRICS.incr("cache_miss:analytics")
+    result = await run_in_threadpool(_analytics_in_worker, open_conn, load, as_of)
+    with _analytics_lock:
+        # Concurrent misses can compute twice. Keep the first result already cached.
+        if key in _analytics_cache:
+            return cast(_Result, _analytics_cache[key])
         if len(_analytics_cache) >= _cache_capacity:
             _analytics_cache.pop(next(iter(_analytics_cache)))
         _analytics_cache[key] = result
-    return cast(_Result, _analytics_cache[key])
+    return result
 
 
-def _answer_in_worker(question: str, member_id: str) -> AskResponse | None:
-    """Run the concierge on a worker thread with its own read-only connection; None if the member is unknown.
-    SQLite and the LLM call block, so this keeps the event loop free: one slow answer never stalls other users."""
+def _answer_in_worker(question: str, member_id: str, session_id: str | None) -> AskResponse | None:
+    """Answer with the member's session context and a worker-owned read-only connection.
+    Return None if the member is unknown."""
     with closing(connect(settings.db_path, readonly=True)) as conn:  # SQLite connections stay on one thread
         if conn.execute("SELECT 1 FROM members WHERE member_id = ?", (member_id,)).fetchone() is None:
             return None
-        return answer(conn, question, member_id)
+        return answer(conn, question, member_id, session_id=session_id)
 
 
 @app.post("/concierge/ask")
 async def ask(
     request: Request, body: AskRequest, member_id: Annotated[str, Depends(_demo_member)]
 ) -> AskResponse:
-    """Answer a question for the member identified by the demo header.
-    The work runs in FastAPI's threadpool (40 threads by default); a 404 means the member doesn't exist."""
-    reply = await run_in_threadpool(_answer_in_worker, body.question, member_id)
+    """Answer for the member identified by the demo header in the supplied session.
+    Run the lookup and answer in a worker and raise a 404 for an unknown member."""
+    reply = await run_in_threadpool(_answer_in_worker, body.question, member_id, body.session_id)
     if reply is None:
         raise HTTPException(404, "Demo member was not found.")
     request.state.request_id = reply.trace.request_id
@@ -170,42 +220,94 @@ async def ask(
 
 
 @app.get("/tokens/kpis")
-async def token_kpis(conn: _DB) -> TokenKPIs:
+async def token_kpis(open_conn: _DB) -> TokenKPIs:
     """Return headline token KPIs at the configured snapshot date.
     Reuse the same values across dashboard visits."""
-    return _cached("kpis", lambda: compute_kpis(conn, settings.as_of))
+    return await _cached("kpis", open_conn, compute_kpis)
 
 
 @app.get("/tokens/forecast")
-async def token_forecast(conn: _DB) -> RedemptionForecast:
+async def token_forecast(open_conn: _DB) -> RedemptionForecast:
     """Return historical redemptions and the three-month projection.
     Include the forecasting method and its backtest error."""
-    return _cached("forecast", lambda: forecast_redemptions(conn, settings.as_of))
+    return await _cached("forecast", open_conn, forecast_redemptions)
 
 
 @app.get("/tokens/alerts")
 async def token_alerts(
-    conn: _DB,
-    day: Annotated[date, BeforeValidator(_iso_day), Query(alias="date")] = settings.as_of - timedelta(days=1),
-    limit: Annotated[int, Query(ge=1, le=50)] = settings.analyst_capacity,
+    open_conn: _DB,
+    day: Annotated[date | None, BeforeValidator(_iso_day), Query(alias="date")] = None,
+    limit: Annotated[int | None, Query(ge=1, le=50)] = None,
 ) -> list[FraudAlert]:
     """Return ranked analyst alerts for a calendar day.
     Default to the last ledger day and use the configured analyst capacity."""
-    return _cached("alerts", lambda: fraud_alerts(conn, day, limit), day=day, limit=limit)
+    alert_day = day if day is not None else settings.as_of - timedelta(days=1)
+    alert_limit = limit if limit is not None else settings.analyst_capacity
+    return await _cached(
+        "alerts", open_conn, lambda conn, _: fraud_alerts(conn, alert_day, alert_limit),
+        day=alert_day, limit=alert_limit,
+    )
 
 
 @app.get("/tokens/segments")
-async def token_segments(conn: _DB) -> list[Segment]:
+async def token_segments(open_conn: _DB) -> list[Segment]:
     """Return the member segments at the configured snapshot date.
     Each segment includes a suggested action for the token team."""
-    return _cached("segments", lambda: segments(conn, settings.as_of))
+    return await _cached("segments", open_conn, segments)
 
 
 @app.get("/tokens/summary")
-async def token_summary(conn: _DB) -> Summary:
+async def token_summary(open_conn: _DB) -> Summary:
     """Return a summary built from the token analytics snapshot.
     Supply the underlying computed numbers alongside the text."""
-    return _cached("summary", lambda: summary(conn, settings.as_of))
+    return await _cached("summary", open_conn, summary)
+
+
+@app.get("/tokens/breakage")
+async def token_breakage(open_conn: _DB) -> BreakageReport:
+    """Return realised breakage and projected expiry by issuance cohort.
+    Reuse the cached report for the configured snapshot date."""
+    return await _cached("breakage", open_conn, cohort_breakage)
+
+
+@app.get("/tokens/anomalies")
+async def token_anomalies(open_conn: _DB, top_n: Annotated[int, Query(ge=1, le=100)] = 20) -> list[AnomalyAlert]:
+    """Return ranked anomalies from the retrospective report.
+    Cache each requested ranking size independently."""
+    return await _cached("anomalies", open_conn, partial(anomalies, top_n=top_n), limit=top_n)
+
+
+@app.get("/tokens/anomalies/eval")
+async def token_anomaly_eval(
+    open_conn: _DB, top_n: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict[str, int | float | None]:
+    """Return retrospective fixture precision and recall with their sample counts.
+    Use the same ranking size as the report displayed alongside the evaluation."""
+    return await _cached("anomalies/eval", open_conn, partial(anomaly_eval, top_n=top_n), limit=top_n)
+
+
+@app.get("/tokens/health")
+async def token_health_report(open_conn: _DB) -> HealthReport:
+    """Return D3 runtimes, analyst workload and transaction-mix drift.
+    Cache the report so dashboard visits reuse the same batch measurements."""
+    return await _cached("health", open_conn, token_health)
+
+
+async def _warm_analytics(open_conn: _ConnectionFactory) -> None:
+    """Warm the default dashboard queries after startup using their normal worker path.
+    Log each duration and keep trying other reports if one fails."""
+    for route in (
+        token_kpis, token_forecast, token_alerts, token_segments, token_summary,
+        token_breakage, token_health_report,
+    ):
+        started = time.perf_counter()
+        try:
+            await route(open_conn)
+        except Exception:
+            logger.exception("Analytics warm-up failed for %s (%.2f ms)", route.__name__,
+                             (time.perf_counter() - started) * 1000)
+        else:
+            logger.info("Analytics warm-up %s: %.2f ms", route.__name__, (time.perf_counter() - started) * 1000)
 
 
 @app.get("/metrics")
