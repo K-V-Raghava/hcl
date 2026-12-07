@@ -56,18 +56,16 @@ def search_policies(conn: sqlite3.Connection, query: str, k: int = 5, as_of: dat
 
 
 def recall_and_mrr(results: list[list[str]], gold: list[list[str]], k: int = 5) -> dict[str, float]:
-    """Compute Recall@k and mean reciprocal rank from aligned lists of chunk IDs.
-    The first gold hit determines reciprocal rank, even when its rank exceeds k."""
-    hits_at_k = 0
+    """Compute Recall@k (share of each question's gold chunks found in its top k, averaged) and MRR.
+    A two-source question that finds one source scores 0.5; the first gold hit sets the reciprocal rank."""
+    recall_sum = 0.0
     reciprocal_rank_sum = 0.0
     for retrieved, expected in zip(results, gold, strict=True):
         expected_ids = set(expected)
-        for rank, chunk_id in enumerate(retrieved, start=1):
-            if chunk_id in expected_ids:
-                hits_at_k += rank <= k
-                reciprocal_rank_sum += 1 / rank
-                break
+        recall_sum += len(expected_ids & set(retrieved[:k])) / len(expected_ids) if expected_ids else 0.0
+        rank = next((rank for rank, chunk_id in enumerate(retrieved, start=1) if chunk_id in expected_ids), None)
+        reciprocal_rank_sum += 1 / rank if rank else 0.0
 
     if not results:
         return {"recall_at_k": 0.0, "mrr": 0.0}
-    return {"recall_at_k": hits_at_k / len(results), "mrr": reciprocal_rank_sum / len(results)}
+    return {"recall_at_k": recall_sum / len(results), "mrr": reciprocal_rank_sum / len(results)}

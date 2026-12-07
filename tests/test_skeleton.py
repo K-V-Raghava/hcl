@@ -147,6 +147,17 @@ def test_provider_retries_once_then_fails(monkeypatch):
         llm_client.complete_json("s", "u", Label, lambda: {})
 
 
+def test_code_time_excludes_the_llm_stage():
+    """Code time is end-to-end minus the LLM stage, so a slow model doesn't hide slow code.
+    The Ops tab and the gate report show it next to total latency."""
+    tracer = observability.Tracer("req-code")
+    with tracer.stage("llm"):
+        sum(range(100_000))
+    trace = tracer.finish("answered")
+    assert observability.code_ms(trace) == round(trace.total_ms - trace.stage_ms["llm"], 2)
+    assert observability.code_ms(trace) < trace.total_ms
+
+
 def test_tracer_records_stages_and_metrics():
     """A Tracer times stages, counts LLM tokens and feeds the metrics window."""
     tracer = observability.Tracer("req-1")

@@ -270,7 +270,8 @@ def _fraud_alerts(client: httpx.Client, as_of: date) -> None:
     Start the queue on the last day of ledger history."""
     day = st.date_input("Alert date", value=as_of - timedelta(days=1))
     st.caption("Planted cases fall between 2026-09-01 and 2026-11-30.")
-    st.info("Alerts go to an analyst. Nothing is blocked automatically.")
+    st.info("Analyst demo view: in production this tab needs analyst sign-in and is never shown to members. "
+            "Alerts go to an analyst. Nothing is blocked automatically.")
     alerts = _api(client, "GET", "/tokens/alerts", params={"date": day.isoformat()})
     if alerts:
         st.dataframe(pd.DataFrame([
@@ -303,6 +304,7 @@ def _ops(client: httpx.Client, mock_llm: bool) -> None:
         ("Requests", metrics["requests"]),
         ("p50 latency", _number(latency["p50"], ",.2f", " ms")),
         ("p95 latency", _number(latency["p95"], ",.2f", " ms")),
+        ("p95 code time (excl. model)", _number(metrics["code_ms"]["p95"], ",.2f", " ms")),
         ("LLM calls since startup", metrics["llm_calls_total"]),
         ("Tokens in / out", f"{metrics['tokens_in']:,} / {metrics['tokens_out']:,}"),
         ("Estimated cost", "price not configured" if cost is None else _number(cost, ".6f", " USD")),

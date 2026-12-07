@@ -188,6 +188,8 @@ def test_recall_and_mrr() -> None:
     gold = [["a", "b"], ["d"], ["missing"], ["h"]]
     assert recall_and_mrr(results, gold, k=2) == pytest.approx({"recall_at_k": 0.5, "mrr": (1 + 0.5 + 1 / 3) / 4})
     assert recall_and_mrr([], []) == {"recall_at_k": 0.0, "mrr": 0.0}
+    # Two gold sources, one found: recall counts each source, not just the first hit.
+    assert recall_and_mrr([["a", "x"]], [["a", "b"]]) == pytest.approx({"recall_at_k": 0.5, "mrr": 1.0})
 
 
 def test_repository_docs_smoke(tmp_path: Path) -> None:

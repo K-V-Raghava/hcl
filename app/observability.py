@@ -75,6 +75,12 @@ class Tracer:
         return trace
 
 
+def code_ms(trace: Trace) -> float:
+    """Time spent in our code: end-to-end minus the LLM stage (provider round trip and inference).
+    Lets us judge our own latency separately from the model's, e.g. 7,200 ms total - 7,150 ms llm = 50 ms."""
+    return round(trace.total_ms - trace.stage_ms.get("llm", 0.0), 2)
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     """Nearest-rank percentile; None for an empty list. O(n log n) for the sort.
     e.g. _percentile([10, 20, 30, 40], 0.5) == 20."""
@@ -143,6 +149,9 @@ class Metrics:
             "by_status": dict(Counter(s for _, s in window)),
             "latency_ms": {"p50": _percentile([t.total_ms for t in traces], 0.5),
                            "p95": _percentile([t.total_ms for t in traces], 0.95)},
+            # Our own code's share: end-to-end time minus time spent waiting on the model provider.
+            "code_ms": {"p50": _percentile([code_ms(t) for t in traces], 0.5),
+                        "p95": _percentile([code_ms(t) for t in traces], 0.95)},
             "stage_p95_ms": {name: _percentile(v, 0.95) for name, v in stages.items()},
             "llm_calls": sum(t.llm_calls for t in traces),
             "tokens_in": sum(t.tokens_in for t in traces),

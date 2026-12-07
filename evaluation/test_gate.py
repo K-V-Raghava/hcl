@@ -17,6 +17,7 @@ from app.agent import concierge
 from app.config import settings
 from app.data.generate import generate
 from app.db import connect, init_db
+from app.observability import code_ms
 from app.retrieval.ingest import ingest
 from app.retrieval.search import recall_and_mrr, search_policies
 from app.tokens.fraud import alerts_by_day
@@ -139,6 +140,8 @@ def report(conn, runs, dev_runs):
             "intent_mismatches": [(case["id"], case["expected_intent"], resp.intent)
                                   for case, resp in runs if resp.intent != case["expected_intent"]],
             "p95_ms": sorted(resp.trace.total_ms for _, resp in runs)[int(0.95 * (len(runs) - 1))],
+            "code_p95_ms": sorted(code_ms(resp.trace) for _, resp in runs)[int(0.95 * (len(runs) - 1))],
+            "llm_p95_ms": sorted(resp.trace.stage_ms.get("llm", 0.0) for _, resp in runs)[int(0.95 * (len(runs) - 1))],
             "tokens_in": sum(resp.trace.tokens_in for _, resp in runs),
             "tokens_out": sum(resp.trace.tokens_out for _, resp in runs),
             "mock": any(resp.mock for _, resp in runs),
