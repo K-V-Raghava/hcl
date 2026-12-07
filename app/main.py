@@ -47,6 +47,7 @@ from app.tokens.breakage import BreakageReport, cohort_breakage
 from app.tokens.forecast import forecast_redemptions
 from app.tokens.fraud import fraud_alerts
 from app.tokens.health import HealthReport, token_health
+from app.tokens.incentives import IncentivePlan, incentives
 from app.tokens.metrics import compute_kpis
 from app.tokens.segments import segments
 from app.tokens.summary import summary
@@ -317,6 +318,17 @@ async def token_health_report(open_conn: _DB) -> HealthReport:
     """Return D3 runtimes, analyst workload and transaction-mix drift.
     Cache the report so dashboard visits reuse the same batch measurements."""
     return await _cached("health", open_conn, token_health)
+
+
+@app.get("/tokens/incentives")
+async def token_incentives(
+    open_conn: _DB, limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    budget_rt: Annotated[int | None, Query(ge=0)] = None,
+) -> IncentivePlan:
+    """Return a budgeted campaign plan and its first requested recommendations.
+    Cache the full plan by budget so changing the display limit reuses the same selection."""
+    plan = await _cached("incentives", open_conn, partial(incentives, budget_rt=budget_rt), limit=budget_rt)
+    return plan.model_copy(update={"offers": plan.offers[:limit]})
 
 
 async def _warm_analytics(open_conn: _ConnectionFactory) -> None:
