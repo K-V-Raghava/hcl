@@ -4,7 +4,8 @@
 A grounded vacation concierge (D2), Resort Token health and fraud analytics (D3) and the platform
 design that runs them (D4) for Global Resorts International, a fictional company. All data is synthetic.
 
-Design: [DESIGN.md](DESIGN.md) · Research: [RESEARCH.md](RESEARCH.md) · Functions: [FUNCTIONS.md](FUNCTIONS.md) · Rules: [AGENTS.md](AGENTS.md)
+Design: [DESIGN.md](DESIGN.md) · Platform: [PLATFORM.md](PLATFORM.md) · Research: [RESEARCH.md](RESEARCH.md) · Functions: [FUNCTIONS.md](FUNCTIONS.md) · Rules: [AGENTS.md](AGENTS.md)
+Evaluation: [docs/EVALUATION.md](docs/EVALUATION.md) · Performance: [docs/PERFORMANCE.md](docs/PERFORMANCE.md) · Demo: [docs/DEMO.md](docs/DEMO.md) · Runbook: [docs/RUNBOOK.md](docs/RUNBOOK.md)
 
 ## Run it
 ```bash
@@ -49,3 +50,6 @@ Set these in `.env` (never commit it): `MOCK_LLM=false`, `LLM_PROVIDER=openroute
 `LLM_API_KEY=<key>`, and optionally `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT=low` for reasoning models.
 A key alone keeps mock mode on. Tests always run in mock mode unless you pass `MOCK_LLM=false` explicitly.
 Only synthetic data and masked questions (names, emails, phone and card numbers removed) are sent, and requests are routed only to providers that don't keep prompts.
+
+## License
+MIT, see [LICENSE](LICENSE). Squad: K V Raghava Karthikeya, Jaimil N Patel, Nitin.

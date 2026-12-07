@@ -13,6 +13,8 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `Tracer.stage(name)` / `add_llm()` / `finish(status)` | app/observability.py | Times each stage, counts LLM tokens, returns a `Trace` and records it | test_tracer_records_stages_and_metrics |
 | `estimate_cost(tokens_in, tokens_out)` | app/observability.py | Tokens x configured prices; None while prices are unset | test_estimate_cost_uses_configured_prices |
 | `METRICS.summary()` / `METRICS.incr(name)` / `METRICS.record_http(route, code, ms)` | app/observability.py | p50/p95 latency overall and per stage, status counts, tokens, cost, peak memory, DB size, named counters (e.g. `cache_hit:policy`), per-route HTTP count/p50/p95/4xx/5xx, uptime, CPU s, threads; thread-safe (one lock) | test_tracer_records_stages_and_metrics |
+| `code_ms(trace)` | app/observability.py | Our code's time: end-to-end minus the LLM stage; shown as `code_ms` in /metrics, `code_p95_ms` in the gate report and on the Ops tab | test_code_time_excludes_the_llm_stage |
+| `_call_provider(system, user, model, schema)` / `_strict(schema)` | app/agent/llm_client.py | OpenRouter call with a strict JSON schema, no-logging routing, one retry on timeout/429/5xx, then LLMError | test_provider_reply_is_validated_with_usage, test_provider_retries_once_then_fails |
 
 ## Data (app/data/generate.py, WP1)
 | Function | What it does | Tested by |
@@ -27,7 +29,7 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `parse_doc(path)` | Validates YAML front matter and splits `## ` sections; raises `DocFormatError` | test_parse_doc_* |
 | `ingest(conn, docs_dir) -> int` | Rebuilds chunks + chunks_fts atomically; returns the chunk count (36) | test_ingest_* |
 | `search_policies(conn, query, k=5, as_of=AS_OF) -> list[Evidence]` | BM25 (headings weighted) over chunks in force on as_of, re-ranked by authority policy > guide > faq | test_search_* |
-| `recall_and_mrr(results, gold, k=5)` | Recall@k and MRR for the gate | test_recall_and_mrr |
+| `recall_and_mrr(results, gold, k=5)` | Recall@k (share of each question's gold chunks in the top k, averaged) and MRR for the gate | test_recall_and_mrr |
 
 ## Concierge (app/agent/, WP4 + A1/A1b)
 | Function | File | What it does | Tested by |
@@ -39,11 +41,15 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `_on_topic(intent, wanted, text, section)` / `_select_quotes(...)` | concierge.py | Precision-first relevance check: a quote must contain the requested kind of fact (fee, time, refund, expiry) and cover the question's subject, or that part abstains | test_rule_applies_to_the_requested_subject |
 | `_verified(draft, evidence, records, intent, question, eligible)` | concierge.py | Shows only quotes that passed verify_claims and the topic check; numbers must come from lookups or quotes; an unsupported part says so | test_claim_strips_and_number_bounds |
 | `_policy_key(conn, question)` | concierge.py | Cache key: question, as_of, index fingerprint (db path + mtime), prompt hash, model | test_cache_date_and_index, test_policy_hit_skips_both_models |
-| `_policy_text(masked)` / `_model_question(question)` / `_mask_number(match)` | concierge.py | BR11: masks phone and account-like numbers before the LLM sees them; masked clauses add no search terms | test_contact_clause_has_no_search_terms, test_private_numbers_masked_at_model_boundary |
+| `_policy_text(masked)` / `_model_question(question)` / `_mask_number(match)` | concierge.py | BR11: masks names (introduced or in a closing sign-off), emails, phone and account-like numbers before the LLM sees them; masked clauses add no search terms | test_contact_clause_has_no_search_terms, test_private_numbers_masked_at_model_boundary |
+| `_matches_day_threshold(days, quote)` | concierge.py | Does a stated day count fit a quote's cutoff ("at least 14 days", "less than 14 days")? A fitting band wins quote selection (2 days -> the 50% rule) | test_cancellation_band |
+| `_MODEL_INTENTS` guard in `answer` | concierge.py | The label model may only pick policy, handoff or out_of_scope; a lookup label becomes policy and counts `label_overridden` | test_model_cannot_route_to_a_lookup |
+| `_facts(conn, turn, member_id, records, balance_date=None)` | concierge.py | Deterministic lookups: a named resort sets the region and inventory; one past ISO date becomes the balance cutoff | test_availability_for_named_resort, test_dated_balance |
 | `policy_query(question, intent)` | concierge.py | Question + the rule words the intent needs (upgrade -> tier rule) | gate retrieval |
 | `label(question)` | router.py | Ordered keyword rules -> intent, or None for the LLM fallback | test_router_labels |
 | `other_member_id(question, member_id)` | router.py | Finds another member's id so the request is refused before any lookup | test_other_member_refusal_precedes_io |
 | `extract_region(question)` / `extract_stay(question, as_of)` | router.py | Region (islands -> Hawaii) and stay dates (ISO pair or Thanksgiving/Christmas/New Year) | test_region_and_stay |
+| `iso_dates(question)` | router.py | Finds ISO date mentions, including impossible ones, so an unusable date gets a clarification instead of default dates | test_availability_requires_a_valid_stay, test_dated_balance |
 | `get_balance(conn, member_id, as_of)` | tools.py | Balance and FIFO tokens expiring in 30 days | test_fifo_balance_and_expiry |
 | `get_profile(conn, member_id)` / `completed_nights(conn, member_id, year)` | tools.py | Tier, dues, home region (never name/email); completed nights in a year | test_profile_and_completed_nights |
 | `find_resorts(...)` / `check_availability(conn, region, start, end)` | tools.py | Resorts by region/token acceptance; resorts free every night of a stay | test_available_every_night |
