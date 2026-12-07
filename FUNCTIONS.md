@@ -147,7 +147,7 @@ Reference for API routes, data pipelines, evaluation and frontend entry points.
 | `write_report(path, run)` | Publishes JSON atomically and replaces the run with the matching label. | test_level_summary_and_report |
 
 ## D1 occupancy and revenue forecasting (app/forecast/)
-Batch training writes a versioned bundle under `private_data/forecast` by default. Set `GRI_FORECAST_ARTIFACTS` to select another root. Requests read the published bundle.
+Batch training writes a versioned bundle under `artifacts/forecast` by default; the accepted full-run bundle (LightGBM boosters, forecasts, backtest) is committed there, so a fresh clone serves forecasts without retraining. Set `GRI_FORECAST_ARTIFACTS` to select another root. Requests read the published bundle.
 
 | Function | File | What it does | Tested by |
 |---|---|---|---|

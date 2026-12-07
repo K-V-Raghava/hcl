@@ -1,0 +1,49 @@
+{
+ "synthetic": {
+  "dataset": "gri_synthetic.stay_bookings",
+  "rows_in": 1325971,
+  "rows_out": 1316730,
+  "checks": [
+   {
+    "check": "duplicate_booking_id",
+    "count": 5282,
+    "action": "dropped: keep first copy"
+   },
+   {
+    "check": "zero_or_negative_nights",
+    "count": 2641,
+    "action": "dropped: consume no room-night"
+   },
+   {
+    "check": "created_after_checkin",
+    "count": 1318,
+    "action": "excluded: original booking date is unknown"
+   },
+   {
+    "check": "cancel_before_create",
+    "count": 0,
+    "action": "clamped to booking date"
+   },
+   {
+    "check": "cancelled_without_date",
+    "count": 0,
+    "action": "cancel date set to check-in"
+   },
+   {
+    "check": "cash_adr_out_of_range",
+    "count": 1780,
+    "action": "set to missing, then imputed"
+   },
+   {
+    "check": "cash_adr_missing",
+    "count": 5334,
+    "action": "imputed: resort base tariff, fallback USD 200"
+   },
+   {
+    "check": "non_cash_with_price",
+    "count": 0,
+    "action": "set to 0: owner/token stays bring no cash"
+   }
+  ]
+ }
+}

@@ -43,7 +43,7 @@ def paths() -> Paths:
     The shared database path follows the platform DB_PATH setting."""
     cfg = load_config()
     db = settings.db_path
-    art = Path(os.environ.get("GRI_FORECAST_ARTIFACTS", REPO_ROOT / "private_data" / "forecast"))
+    art = Path(os.environ.get("GRI_FORECAST_ARTIFACTS", REPO_ROOT / "artifacts" / "forecast"))
     public = REPO_ROOT / cfg["public"]["path"]
     return Paths(db=db, artifacts=art, public_csv=public)
 

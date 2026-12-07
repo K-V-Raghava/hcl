@@ -25,7 +25,7 @@ make data
 MOCK_LLM=true make api
 ```
 
-Choose **Sign in**, then **Member** with `M-0001`, or choose **Employee** and a role. To enable the Forecast view, build an accepted bundle and restart the API. The full pipeline command and serving paths are in the [D1 guide](docs/D1_FORECASTING.md).
+Open http://localhost:8000/ui, choose **Sign in**, then **Member** with `M-0001`, or **Employee** and a role. The Forecast view works straight away: the accepted D1 bundle, including both trained LightGBM models, is committed under `artifacts/forecast/`. To retrain it (about 8 s fast, 8 minutes full), see the [D1 guide](docs/D1_FORECASTING.md):
 
 ```sh
 .venv/bin/python -m pip install -r requirements-forecast.txt

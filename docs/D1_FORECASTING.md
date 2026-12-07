@@ -52,7 +52,7 @@ The measured full pipeline took **490 s**. It scored **21,600 resort-day predict
 
 ## Artifacts and operations
 
-The default output root is `private_data/forecast`. Each run writes a fresh `runs/<version>/` bundle containing the forecast, summaries, proposed actions, data-quality report, backtest, diagnostics, model files and registry. Accepted runs atomically publish a pointer. The reader prefers the full pointer and falls back to an accepted smoke pointer. A failed candidate exits nonzero and leaves the previous pointer intact. Set `GRI_FORECAST_ARTIFACTS` to a specific version directory to evaluate that exact candidate.
+The default output root is `artifacts/forecast`. The accepted full-run bundle is committed there (`current.json` points to `runs/20261207T084814098172-595d39fbd700/`, including both LightGBM boosters), so the API serves forecasts straight from a fresh clone. Each run writes a fresh `runs/<version>/` bundle containing the forecast, summaries, proposed actions, data-quality report, backtest, diagnostics, model files and registry. Accepted runs atomically publish a pointer. The reader prefers the full pointer and falls back to an accepted smoke pointer. A failed candidate exits nonzero and leaves the previous pointer intact. Set `GRI_FORECAST_ARTIFACTS` to a specific version directory to evaluate that exact candidate.
 
 The API reads one selected version per request and caches parsed files by path and modification time. An unavailable, rejected or wrong-date bundle returns HTTP 503. Training recomputes the folds on each run. D1 creates no tables in the shared database. The repository's core workflow installs only the base dependencies and skips the D1 tests and gate when the training extras are missing.
 

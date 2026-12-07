@@ -1,0 +1,369 @@
+{
+ "as_of": "2026-12-01",
+ "mode": "full",
+ "generated_at": "2026-12-07T08:40:05+00:00",
+ "data_note": "Synthetic GRI resort demand.",
+ "generator": {
+  "resorts": 40,
+  "bookings": 1325971,
+  "stay_range": [
+   "2022-12-02",
+   "2028-01-25"
+  ],
+  "as_of": "2026-12-01",
+  "segments": {
+   "cash": 597924,
+   "owner": 444828,
+   "token": 183281,
+   "exchange": 99938
+  },
+  "status": {
+   "stayed": 987547,
+   "cancelled": 237229,
+   "confirmed": 101195
+  },
+  "closures": 5
+ },
+ "resort_ids": [
+  "R-HI-01",
+  "R-HI-02",
+  "R-HI-03",
+  "R-CA-01",
+  "R-CA-02",
+  "R-CA-03",
+  "R-CA-04",
+  "R-CA-05",
+  "R-CA-06",
+  "R-CB-01",
+  "R-CB-02",
+  "R-CB-03",
+  "R-CB-04",
+  "R-CB-05",
+  "R-CO-01",
+  "R-CO-02",
+  "R-CO-03",
+  "R-CO-04",
+  "R-CO-05",
+  "R-EU-01",
+  "R-EU-02",
+  "R-EU-03",
+  "R-EU-04",
+  "R-EU-05",
+  "R-FL-01",
+  "R-FL-02",
+  "R-FL-03",
+  "R-FL-04",
+  "R-FL-05",
+  "R-FL-06",
+  "R-MX-01",
+  "R-MX-02",
+  "R-MX-03",
+  "R-MX-04",
+  "R-MX-05",
+  "R-SEA-01",
+  "R-SEA-02",
+  "R-SEA-03",
+  "R-SEA-04",
+  "R-SEA-05"
+ ],
+ "synthetic": {
+  "selection_origins": [
+   "2025-08-27",
+   "2025-09-24",
+   "2025-10-22",
+   "2025-11-19",
+   "2025-12-17",
+   "2026-01-14"
+  ],
+  "origins": [
+   "2026-04-14",
+   "2026-05-12",
+   "2026-06-09",
+   "2026-07-07",
+   "2026-08-04",
+   "2026-09-01"
+  ],
+  "method": "lgbm_residual",
+  "gate": {
+   "improvement_vs_naive": 0.7151,
+   "min_improvement": 0.15,
+   "band_61_90_champion": 0.0544,
+   "band_61_90_naive": 0.1452,
+   "coverage_ok": true,
+   "bias_ok": true,
+   "forecast_valid": true,
+   "passed": true
+  },
+  "wape": {
+   "1-30": {
+    "ensemble": 0.025423,
+    "lgbm_full": 0.026452,
+    "lgbm_no_otb": 0.100232,
+    "lgbm_residual": 0.026385,
+    "pickup": 0.026113,
+    "sarimax": 0.096432,
+    "seasonal_naive": 0.141119
+   },
+   "31-60": {
+    "ensemble": 0.040653,
+    "lgbm_full": 0.040996,
+    "lgbm_no_otb": 0.102912,
+    "lgbm_residual": 0.04118,
+    "pickup": 0.042708,
+    "sarimax": 0.109683,
+    "seasonal_naive": 0.139872
+   },
+   "61-90": {
+    "ensemble": 0.05425,
+    "lgbm_full": 0.053755,
+    "lgbm_no_otb": 0.109474,
+    "lgbm_residual": 0.054356,
+    "pickup": 0.058111,
+    "sarimax": 0.114552,
+    "seasonal_naive": 0.145176
+   },
+   "all": {
+    "ensemble": 0.03993,
+    "lgbm_full": 0.040231,
+    "lgbm_no_otb": 0.104146,
+    "lgbm_residual": 0.040466,
+    "pickup": 0.042112,
+    "sarimax": 0.106781,
+    "seasonal_naive": 0.142026
+   }
+  },
+  "mae": {
+   "1-30": {
+    "ensemble": 0.021194,
+    "lgbm_full": 0.022055,
+    "lgbm_no_otb": 0.082056,
+    "lgbm_residual": 0.022027,
+    "pickup": 0.021628,
+    "sarimax": 0.078922,
+    "seasonal_naive": 0.115193
+   },
+   "31-60": {
+    "ensemble": 0.033304,
+    "lgbm_full": 0.033652,
+    "lgbm_no_otb": 0.082487,
+    "lgbm_residual": 0.033749,
+    "pickup": 0.034733,
+    "sarimax": 0.087807,
+    "seasonal_naive": 0.113227
+   },
+   "61-90": {
+    "ensemble": 0.043173,
+    "lgbm_full": 0.04297,
+    "lgbm_no_otb": 0.08523,
+    "lgbm_residual": 0.043349,
+    "pickup": 0.045783,
+    "sarimax": 0.089159,
+    "seasonal_naive": 0.113959
+   },
+   "all": {
+    "ensemble": 0.032557,
+    "lgbm_full": 0.032892,
+    "lgbm_no_otb": 0.083258,
+    "lgbm_residual": 0.033042,
+    "pickup": 0.034048,
+    "sarimax": 0.085296,
+    "seasonal_naive": 0.114126
+   }
+  },
+  "rmse": {
+   "1-30": {
+    "ensemble": 0.029291,
+    "lgbm_full": 0.031515,
+    "lgbm_no_otb": 0.105007,
+    "lgbm_residual": 0.032085,
+    "pickup": 0.029675,
+    "sarimax": 0.102324,
+    "seasonal_naive": 0.155438
+   },
+   "31-60": {
+    "ensemble": 0.044683,
+    "lgbm_full": 0.047056,
+    "lgbm_no_otb": 0.104567,
+    "lgbm_residual": 0.048077,
+    "pickup": 0.045856,
+    "sarimax": 0.112392,
+    "seasonal_naive": 0.154103
+   },
+   "61-90": {
+    "ensemble": 0.056962,
+    "lgbm_full": 0.059353,
+    "lgbm_no_otb": 0.107733,
+    "lgbm_residual": 0.060001,
+    "pickup": 0.05935,
+    "sarimax": 0.113809,
+    "seasonal_naive": 0.152513
+   },
+   "all": {
+    "ensemble": 0.04509,
+    "lgbm_full": 0.047365,
+    "lgbm_no_otb": 0.105778,
+    "lgbm_residual": 0.048101,
+    "pickup": 0.046568,
+    "sarimax": 0.109628,
+    "seasonal_naive": 0.154023
+   }
+  },
+  "mape": {
+   "1-30": {
+    "ensemble": 0.029163,
+    "lgbm_full": 0.030547,
+    "lgbm_no_otb": 0.115567,
+    "lgbm_residual": 0.030484,
+    "pickup": 0.02947,
+    "sarimax": 0.10936,
+    "seasonal_naive": 0.160934
+   },
+   "31-60": {
+    "ensemble": 0.046989,
+    "lgbm_full": 0.047845,
+    "lgbm_no_otb": 0.117509,
+    "lgbm_residual": 0.047841,
+    "pickup": 0.048433,
+    "sarimax": 0.121924,
+    "seasonal_naive": 0.160925
+   },
+   "61-90": {
+    "ensemble": 0.062635,
+    "lgbm_full": 0.062434,
+    "lgbm_no_otb": 0.122804,
+    "lgbm_residual": 0.062971,
+    "pickup": 0.066156,
+    "sarimax": 0.12741,
+    "seasonal_naive": 0.165336
+   },
+   "all": {
+    "ensemble": 0.046263,
+    "lgbm_full": 0.046942,
+    "lgbm_no_otb": 0.118627,
+    "lgbm_residual": 0.047099,
+    "pickup": 0.04802,
+    "sarimax": 0.119564,
+    "seasonal_naive": 0.162398
+   }
+  },
+  "bias": {
+   "1-30": {
+    "ensemble": -0.002896,
+    "lgbm_full": -0.000675,
+    "lgbm_no_otb": -0.019582,
+    "lgbm_residual": -0.001356,
+    "pickup": -0.005117,
+    "sarimax": -0.027224,
+    "seasonal_naive": -0.029782
+   },
+   "31-60": {
+    "ensemble": -0.007191,
+    "lgbm_full": -0.004292,
+    "lgbm_no_otb": -0.026524,
+    "lgbm_residual": -0.005059,
+    "pickup": -0.010091,
+    "sarimax": -0.051333,
+    "seasonal_naive": -0.033489
+   },
+   "61-90": {
+    "ensemble": -0.0088,
+    "lgbm_full": -0.006657,
+    "lgbm_no_otb": -0.032078,
+    "lgbm_residual": -0.006513,
+    "pickup": -0.010942,
+    "sarimax": -0.045452,
+    "seasonal_naive": -0.035067
+   },
+   "all": {
+    "ensemble": -0.006261,
+    "lgbm_full": -0.003838,
+    "lgbm_no_otb": -0.025984,
+    "lgbm_residual": -0.004278,
+    "pickup": -0.008683,
+    "sarimax": -0.041243,
+    "seasonal_naive": -0.032748
+   }
+  },
+  "revenue_wape": {
+   "1-30": {
+    "lgbm_full": 0.084796,
+    "seasonal_naive": 0.226391
+   },
+   "31-60": {
+    "lgbm_full": 0.110856,
+    "seasonal_naive": 0.224338
+   },
+   "61-90": {
+    "lgbm_full": 0.127066,
+    "seasonal_naive": 0.223368
+   },
+   "all": {
+    "lgbm_full": 0.107202,
+    "seasonal_naive": 0.224726
+   }
+  },
+  "intervals": {
+   "occupancy": {
+    "1-30": [
+     -0.0342,
+     0.0349
+    ],
+    "31-60": [
+     -0.0538,
+     0.0534
+    ],
+    "61-90": [
+     -0.0665,
+     0.0684
+    ]
+   },
+   "revenue_per_unit": {
+    "1-30": [
+     -10.5782,
+     9.9732
+    ],
+    "31-60": [
+     -13.351,
+     13.619
+    ],
+    "61-90": [
+     -14.1051,
+     15.9303
+    ]
+   }
+  },
+  "interval_coverage_out_of_sample": {
+   "occupancy": {
+    "1-30": 0.7990277777777778,
+    "31-60": 0.8075,
+    "61-90": 0.7780555555555555
+   },
+   "revenue_per_unit": {
+    "1-30": 0.7813888888888889,
+    "31-60": 0.7911111111111111,
+    "61-90": 0.7988888888888889
+   }
+  },
+  "rows_scored": 21600
+ },
+ "model_version": "20261207T084814098172-595d39fbd700",
+ "method": "lgbm_residual",
+ "feature_importance": {
+  "pickup_fc_occ": 0.4118,
+  "otb_occ": 0.1232,
+  "property_code": 0.0939,
+  "ly_final_occ": 0.0466,
+  "h": 0.0439,
+  "ly_final_rev": 0.0386,
+  "pickup_trail_28": 0.0321,
+  "doy_sin1": 0.0275,
+  "doy_cos1": 0.0254,
+  "pace": 0.0239,
+  "ly_otb_occ": 0.0202,
+  "units": 0.0197,
+  "doy_sin2": 0.0193,
+  "doy_sin3": 0.0125,
+  "otb_rev_pu": 0.0109
+ },
+ "runtime_s": 488.5
+}

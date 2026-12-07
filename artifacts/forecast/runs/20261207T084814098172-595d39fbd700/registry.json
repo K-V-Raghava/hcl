@@ -1,0 +1,12 @@
+{
+  "versions": [
+    {
+      "version": "20261207T084814098172-595d39fbd700",
+      "created_at": "2026-12-07T08:40:05+00:00",
+      "method": "lgbm_residual",
+      "gate_passed": true,
+      "wape_all": 0.040466
+    }
+  ],
+  "champion": "20261207T084814098172-595d39fbd700"
+}

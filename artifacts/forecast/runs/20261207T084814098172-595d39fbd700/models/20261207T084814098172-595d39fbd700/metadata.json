@@ -1,0 +1,131 @@
+{
+  "version": "20261207T084814098172-595d39fbd700",
+  "created_at": "2026-12-07T08:40:05+00:00",
+  "as_of": "2026-12-01",
+  "method": "lgbm_residual",
+  "features": [
+    "h",
+    "dow",
+    "month",
+    "doy_sin1",
+    "doy_cos1",
+    "doy_sin2",
+    "doy_cos2",
+    "doy_sin3",
+    "doy_cos3",
+    "is_holiday",
+    "is_us_holiday",
+    "days_to_thanksgiving",
+    "xmas_window",
+    "event",
+    "closed",
+    "units",
+    "ly_final_occ",
+    "ly_final_rev",
+    "recent_occ_28",
+    "recent_occ_ly_28",
+    "trend_ratio",
+    "property_code",
+    "otb_occ",
+    "otb_rev_pu",
+    "ly_otb_occ",
+    "pace",
+    "ly_pickup",
+    "pickup_trail_28",
+    "pickup_fc_occ"
+  ],
+  "params": {
+    "n_estimators": 300,
+    "learning_rate": 0.03,
+    "num_leaves": 15,
+    "min_child_samples": 200,
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.5,
+    "reg_lambda": 1.0,
+    "objective": "regression",
+    "verbose": -1,
+    "n_jobs": 4,
+    "random_state": 42
+  },
+  "gate_passed": true,
+  "wape_all": 0.040466,
+  "metrics": {
+    "wape_1-30_ensemble": 0.025423,
+    "wape_1-30_lgbm_full": 0.026452,
+    "wape_1-30_lgbm_no_otb": 0.100232,
+    "wape_1-30_lgbm_residual": 0.026385,
+    "wape_1-30_pickup": 0.026113,
+    "wape_1-30_sarimax": 0.096432,
+    "wape_1-30_seasonal_naive": 0.141119,
+    "wape_31-60_ensemble": 0.040653,
+    "wape_31-60_lgbm_full": 0.040996,
+    "wape_31-60_lgbm_no_otb": 0.102912,
+    "wape_31-60_lgbm_residual": 0.04118,
+    "wape_31-60_pickup": 0.042708,
+    "wape_31-60_sarimax": 0.109683,
+    "wape_31-60_seasonal_naive": 0.139872,
+    "wape_61-90_ensemble": 0.05425,
+    "wape_61-90_lgbm_full": 0.053755,
+    "wape_61-90_lgbm_no_otb": 0.109474,
+    "wape_61-90_lgbm_residual": 0.054356,
+    "wape_61-90_pickup": 0.058111,
+    "wape_61-90_sarimax": 0.114552,
+    "wape_61-90_seasonal_naive": 0.145176,
+    "wape_all_ensemble": 0.03993,
+    "wape_all_lgbm_full": 0.040231,
+    "wape_all_lgbm_no_otb": 0.104146,
+    "wape_all_lgbm_residual": 0.040466,
+    "wape_all_pickup": 0.042112,
+    "wape_all_sarimax": 0.106781,
+    "wape_all_seasonal_naive": 0.142026
+  },
+  "intervals": {
+    "occupancy": {
+      "1-30": [
+        -0.0342,
+        0.0349
+      ],
+      "31-60": [
+        -0.0538,
+        0.0534
+      ],
+      "61-90": [
+        -0.0665,
+        0.0684
+      ]
+    },
+    "revenue_per_unit": {
+      "1-30": [
+        -10.5782,
+        9.9732
+      ],
+      "31-60": [
+        -13.351,
+        13.619
+      ],
+      "61-90": [
+        -14.1051,
+        15.9303
+      ]
+    }
+  },
+  "feature_importance": {
+    "pickup_fc_occ": 0.4118,
+    "otb_occ": 0.1232,
+    "property_code": 0.0939,
+    "ly_final_occ": 0.0466,
+    "h": 0.0439,
+    "ly_final_rev": 0.0386,
+    "pickup_trail_28": 0.0321,
+    "doy_sin1": 0.0275,
+    "doy_cos1": 0.0254,
+    "pace": 0.0239,
+    "ly_otb_occ": 0.0202,
+    "units": 0.0197,
+    "doy_sin2": 0.0193,
+    "doy_sin3": 0.0125,
+    "otb_rev_pu": 0.0109
+  },
+  "mode": "full"
+}
