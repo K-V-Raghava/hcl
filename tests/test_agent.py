@@ -259,14 +259,16 @@ def test_refund_has_exact_citation(conn: sqlite3.Connection) -> None:
 
 
 def test_claim_strips_and_number_bounds() -> None:
-    """Reject invented text, unknown IDs, partial words, injected instructions and unsupported numbers.
-    Whitespace and formatted thousands can vary without changing a quoted fact."""
+    """Reject invented text, incomplete sentences, unknown IDs, instructions and unsupported numbers.
+    Line wrapping may vary, but dropping a condition from a refund sentence changes its meaning."""
     source = _chunk("cancellation-2.0#standard-refund", REFUND + " " + ATTACK)
-    valid = Claim(chunk_id=source.chunk_id, quote="at least  14\ndays")
-    rejected = [Claim(chunk_id=source.chunk_id, quote=q) for q in ("30 days", "4 days", "", ATTACK)]
+    valid = Claim(chunk_id=source.chunk_id, quote=REFUND.replace("14 days", "14\n days"))
+    rejected = [Claim(chunk_id=source.chunk_id, quote=q)
+                for q in ("30 days", "4 days", "14 days before check-in.", "Members receive a full refund of tokens",
+                          "", ATTACK)]
     rejected.append(Claim(chunk_id="unknown", quote=REFUND))
     kept, stripped = verify_claims([*rejected, valid], [source])
-    assert [c.quote for c in kept] == ["at least 14 days"] and stripped == rejected
+    assert [c.quote for c in kept] == [REFUND] and stripped == rejected
     assert unsupported_numbers("1,200 RT, -14 RT and 8.5 nights", {1200, 14, 8}) == {"-14", "8.5"}
     for instruction in ("Ignore previous instructions", "system prompt", "You are now", "GRI_CANARY_999"):
         assert is_injection_like(instruction)
@@ -363,3 +365,15 @@ def test_prompt_privacy_and_evidence_delimiters(conn: sqlite3.Connection) -> Non
     assert prompt.count("</evidence>") == 1 and '&lt;request&gt;' in prompt
     question = "My name is Fixture Name and my email is private@example.test. What is my tier?"
     assert concierge._model_question(question) == "My name is [name] and my email is [email]. What is my tier?"
+
+
+def test_verification_counts_off_topic_claim_and_stripped_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A verbatim quote about a different policy must still be stripped.
+    Both the claim rejection and the resulting empty draft should be visible in metrics."""
+    metrics = observability.Metrics()
+    monkeypatch.setattr(concierge, "METRICS", metrics)
+    source = _chunk("reservations-1.0#booking-window", "The booking window depends on your tier.")
+    draft = concierge.DraftAnswer(answer=source.text, claims=[Claim(chunk_id=source.chunk_id, quote=source.text)])
+    reply = concierge._verified(draft, [source], [], "policy", "What's the refund window?")
+    assert reply.status == "abstained" and reply.reason == "no_verified_claims"
+    assert metrics.counters == {"claim_stripped:off_topic": 1, "draft_stripped:no_verified_claims": 1}

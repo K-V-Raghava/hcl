@@ -32,10 +32,18 @@ def is_injection_like(text: str) -> bool:
     return _INJECTION.search(text) is not None
 
 
+def source_sentences(text: str) -> list[str]:
+    """Read complete sentences from a policy passage, folding line wraps into spaces.
+    Drafting and verification use identical boundaries so neither can omit a condition."""
+    return [part for part in re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
+            if part.endswith((".", "!", "?"))]
+
+
 def verify_claims(claims: Sequence[Claim], evidence: Sequence[Evidence]) -> tuple[list[Citation], list[Claim]]:
     """Return source-backed citations and the rejected claims, logging each rejection.
-    Match whole words after folding whitespace and build citation metadata from the retrieved row."""
+    Require one complete source sentence, including its conditions and punctuation."""
     sources = {item.chunk_id: item for item in evidence}
+    sentences = {key: set(source_sentences(item.text)) for key, item in sources.items()}
     kept, stripped = [], []
     for claim in claims:
         source = sources.get(claim.chunk_id)
@@ -44,7 +52,7 @@ def verify_claims(claims: Sequence[Claim], evidence: Sequence[Evidence]) -> tupl
             reason = "unknown_chunk"
         elif is_injection_like(quote):
             reason = "injection_like"
-        elif not quote or not re.search(r"(?<!\w)" + re.escape(quote) + r"(?!\w)", " ".join(source.text.split())):
+        elif quote not in sentences[claim.chunk_id]:
             reason = "quote_mismatch"
         else:
             kept.append(Citation(chunk_id=source.chunk_id, doc_title=source.doc_title,
