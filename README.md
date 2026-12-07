@@ -43,7 +43,7 @@ For live answers, configure an OpenRouter-hosted model in `.env` with `MOCK_LLM=
 | ![Landing](docs/screenshots/01-landing-light.jpg) | ![Concierge live answer](docs/screenshots/05-concierge-live-answer.jpg) |
 | ![Token health](docs/screenshots/07-token-health-dark.jpg) | ![Forecast](docs/screenshots/09-forecast-dark.jpg) |
 
-All 13 views, light and dark, desktop and mobile: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+All 16 screenshots (every view and the FAQ, light and dark, desktop and mobile): [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 ## Results at a glance
 

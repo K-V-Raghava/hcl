@@ -739,6 +739,7 @@ function entryFields() {
 // An unavailable health check leaves the main views free to show their own error states.
 async function signIn() {
   const member = $("#entry-form").elements.path.value === "member";
+  if (state.role) clearSession();
   state.role = member?"member":$("#employee-role").value;
   state.member = member?$("#entry-member").value:"M-0001";
   state.day = "2026-11-30";
@@ -758,13 +759,18 @@ async function signIn() {
   } catch (error) { if (state.conversations===session) $("#system-state").textContent = "Snapshot date unavailable"; }
 }
 // Clear the current identity and in-memory member conversations on sign-out.
-// Return focus to the active access type for a keyboard-only role change.
-function signOut() {
+// Also used when an employee signs into a member account from the public FAQ.
+function clearSession() {
   ++state.epoch;
   clearTimeout(state.timer);
   Object.assign(state,{role:"",member:"",view:"",health:null,resort:"",day:"",conversations:new Map()});
   $("#view").replaceChildren();
   $("#system-state").textContent = "";
+}
+// End the session and return focus to sign-in.
+// The public landing page replaces the signed-in history entry.
+function signOut() {
+  clearSession();
   showLanding();
   try { history.replaceState({page:"home", depth:0}, "", location.pathname + location.search); } catch { /* sandboxed preview */ }
   $("#open-signin").focus({preventScroll:true});
@@ -773,6 +779,7 @@ function signOut() {
 // Shared by sign-in, the "Your workspace" button and browser forward navigation.
 function showWorkspace() {
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  $("#faq").hidden = true;
   $("#landing").hidden = true;
   $("#public-nav").hidden = true;
   $("#mobile-nav").hidden = true;
@@ -790,6 +797,8 @@ function showLanding() {
   clearTimeout(state.timer);
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
   $("#workspace").hidden = true;
+  $("#faq").hidden = true;
+  $("#public-nav [data-faq]").removeAttribute("aria-current");
   closeDrawer();
   $("#account").open = false;
   $("#account").hidden = !state.role;
@@ -805,8 +814,54 @@ function showLanding() {
 // Example: home (depth 0) -> concierge (1) -> token health (2); Back from token health returns to concierge.
 function recordPage(entry, push) {
   const depth = (history.state?.depth ?? 0) + (push ? 1 : 0);
-  const url = entry.page === "view" ? `#/${entry.view}` : location.pathname + location.search;
+  let url = location.pathname + location.search;
+  if (entry.page === "view") url += `#/${entry.view}`;
+  if (entry.page === "faq") url += "#/faq";
+  if (entry.section) url += entry.section;
   try { history[push ? "pushState" : "replaceState"]({...entry, depth}, "", url); } catch { /* history can be unavailable in sandboxed previews */ }
+}
+// Filter the two local dimensions together and announce the result count.
+// Hidden questions retain their native expanded state and feedback when a filter clears.
+function filterFaq() {
+  const query = $("#faq-search").value.trim().toLowerCase();
+  const topic = $("#faq-topics [aria-pressed=true]").textContent;
+  let count = 0;
+  for (const group of $("#faq-answers").children) {
+    const name = group.querySelector("h2").textContent;
+    const inTopic = topic === "All topics" || topic === name;
+    let matches = 0;
+    for (const row of group.querySelectorAll("details")) {
+      const words = name + " " + row.querySelector("summary").textContent + " " + row.querySelector("p").textContent;
+      row.hidden = !inTopic || !words.toLowerCase().includes(query);
+      if (!row.hidden) matches++;
+    }
+    group.hidden = !matches;
+    count += matches;
+  }
+  $("#faq-status").textContent = count ? count + (count === 1 ? " question" : " questions") : "No matching questions. Try another search or topic.";
+}
+// Mount the public questions once and restore the FAQ when navigating history.
+// The signed-in session remains available to the concierge action.
+function showFaq(record = true) {
+  const alreadyOpen = !$("#faq").hidden;
+  showLanding();
+  $("#landing").hidden = true;
+  $("#faq").hidden = false;
+  $("#public-nav [data-faq]").setAttribute("aria-current", "page");
+  const photo = $(".cover-image").currentSrc;
+  if (photo) $(".faq-header").style.setProperty("--faq-photo", `url("${photo}")`);
+  if (!$("#faq-answers").childElementCount) {
+    const content = $("#faq-answers");
+    // Parse only the static FAQ markup shipped in this document, once on first visit.
+    content.innerHTML = $("#faq-content").textContent;
+    for (const row of content.querySelectorAll("details")) {
+      row.append($("#faq-feedback").content.cloneNode(true));
+    }
+    filterFaq();
+  }
+  document.title = "Frequently asked questions · Global Resorts International";
+  if (record && !alreadyOpen) recordPage({page:"faq"}, true);
+  $("#faq-title").focus({preventScroll:true});
 }
 // Go to the home page and record it, so browser Back returns to the view the visitor left.
 function goHome() {
@@ -822,12 +877,33 @@ function goBack() {
 // Browser back/forward: restore the recorded view for a signed-in visitor, otherwise show home.
 window.addEventListener("popstate", event => {
   const entry = event.state || {page:"home"};
-  if (entry.page === "view" && roles[state.role]?.[1].includes(entry.view)) {
+  if (entry.page === "faq" || location.hash === "#/faq") {
+    showFaq(false);
+  } else if (entry.page === "view" && roles[state.role]?.[1].includes(entry.view)) {
     showWorkspace();
     showView(entry.view, true, false);
-  } else showLanding();
+  } else {
+    showLanding();
+    if (entry.section) document.getElementById(entry.section.slice(1))?.scrollIntoView();
+  }
 });
 
+$("#faq-search").addEventListener("input", filterFaq);
+$("#faq-topics").addEventListener("click", event => {
+  const chip = event.target.closest("button");
+  if (!chip) return;
+  $("#faq-topics [aria-pressed=true]").setAttribute("aria-pressed", "false");
+  chip.setAttribute("aria-pressed", "true");
+  filterFaq();
+});
+$("#faq-answers").addEventListener("click", event => {
+  const group = event.target.closest(".faq-feedback");
+  if (!group || !event.target.closest("button")) return;
+  for (const choice of group.querySelectorAll("button, span:first-child")) choice.hidden = true;
+  const thanks = group.querySelector(".faq-thanks");
+  thanks.textContent = "Thank you for your feedback.";
+  thanks.focus({preventScroll:true});
+});
 $("#entry-form").addEventListener("change",entryFields);
 document.addEventListener("submit", event => {
   event.preventDefault();
@@ -865,7 +941,7 @@ document.addEventListener("toggle",event=>{
   if (event.target.id==="anomaly") anomalyReport(event.target);
 },true);
 document.addEventListener("visibilitychange",()=>{
-  if (state.view!=="ops") return;
+  if (state.view!=="ops" || $("#workspace").hidden) return;
   clearTimeout(state.timer);
   if (!document.hidden) refreshOps(++state.epoch);
 });
@@ -993,19 +1069,39 @@ document.addEventListener("click",event=>{
   if (!target.closest("#definition-popover")) closeTip();
   if (!target.closest("#account")) $("#account").open = false;
   if (target.closest("#theme-toggle")) updateTheme(true);
-  if (target.closest("#back-button")) goBack();
-  if (target.closest("#crumb-home") || (state.role && target.closest(".masthead .brand"))) {
+  const faqLink = target.closest("[data-faq]");
+  if (faqLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    showFaq();
+  }
+  const sectionLink = target.closest("#public-nav a:not([data-faq])");
+  if (sectionLink && !$("#faq").hidden) {
+    event.preventDefault();
+    showLanding();
+    recordPage({page:"home", section:sectionLink.hash}, true);
+    document.getElementById(sectionLink.hash.slice(1)).scrollIntoView();
+  }
+  if (target.closest("#back-button,[data-back]")) goBack();
+  if (target.closest("#crumb-home,[data-home]") || ((state.role || !$("#faq").hidden) && target.closest(".masthead .brand"))) {
     event.preventDefault();
     goHome();
   }
   if (target.closest("[data-signin]")) {
     if ($("#region-detail").open) $("#region-detail").close();
-    if (state.role) {
-      const key = state.view || roles[state.role][1][0];
+    const conciergeRequested = !!target.closest("[data-concierge]");
+    const allowed = roles[state.role]?.[1];
+    if (allowed && (!conciergeRequested || allowed.includes("concierge"))) {
+      const key = conciergeRequested ? "concierge" : state.view || allowed[0];
       state.view = "";  // force a new history entry, so Back returns to this home page
       showWorkspace();
       showView(key);
-    } else $("#sign-in").showModal();
+    } else {
+      if (conciergeRequested) {
+        $("#entry-form").elements.path.value = "member";
+        entryFields();
+      }
+      $("#sign-in").showModal();
+    }
   }
   if (target.closest("[data-close]")) target.closest("dialog").close();
   if (target instanceof HTMLDialogElement && target.matches(":modal")) {
@@ -1032,7 +1128,7 @@ document.addEventListener("keydown",event=>{
     if ($("#public-nav").classList.contains("open")) $("#mobile-nav").click();
   }
   if (event.key === "Tab" && $(".workspace-nav").classList.contains("open")) {
-    const controls = [...$(".drawer").querySelectorAll("button")];
+    const controls = [...$(".drawer").querySelectorAll("button,a[href]")];
     if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1).focus(); }
     if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus(); }
   }
@@ -1054,7 +1150,10 @@ window.addEventListener("resize",()=>{
 });
 scheme.addEventListener("change",()=>updateTheme());
 updateTheme();
-recordPage({page:"home"}, false);
+if (location.hash === "#/faq") {
+  recordPage({page:"faq"}, false);
+  showFaq(false);
+} else recordPage({page:"home"}, false);
 if (new URLSearchParams(location.search).get("signin") === "1") $("#open-signin").click();
 document.querySelectorAll("[data-term]").forEach(el=>el.insertAdjacentHTML("beforeend",info(el.dataset.term)));
 loadDirectory();

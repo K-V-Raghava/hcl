@@ -50,7 +50,7 @@
   <div id="app">
     <header class="masthead"><div class="wrap mast-inner">
       <a class="brand" href="#main" aria-label="Global Resorts International home"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M4 29h40M9 25a15 15 0 0 1 30 0M16 25a8 8 0 0 1 16 0M8 34h32m-26 5h20M24 2v4M8 8l3 3m26 0 3-3"/></svg></span><span class="brand-text"><strong>GRI</strong><small>Global Resorts International</small></span></a>
-      <nav id="public-nav" aria-label="Explore the collection"><a href="#destinations">Destinations</a><a href="#concierge-guide">The concierge</a><a href="#commitment">Our commitment</a></nav>
+      <nav id="public-nav" aria-label="Explore the collection"><a href="#destinations">Destinations</a><a href="#concierge-guide">The concierge</a><a href="#commitment">Our commitment</a><a href="#/faq" data-faq>FAQ</a></nav>
       <div class="mast-end">
         <button type="button" class="icon-button" id="theme-toggle" aria-label="Change colour theme"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
         <button type="button" class="sign-button" id="open-signin" data-signin><span id="open-signin-label">Sign in</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
@@ -99,15 +99,84 @@
       </div></section>
       <section class="wrap commitment" id="commitment"><div class="seal"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></div><div><p class="kicker"><span></span>Our commitment</p><h2>Confidence in every answer.</h2><p>Membership rules guide each decision. You can inspect the evidence behind your answer, and a person reviews sensitive requests and every booking change.</p></div></section>
     </div>
+    <section id="faq" class="wrap" aria-labelledby="faq-title" hidden>
+      <div class="crumbs"><button type="button" class="back-button" data-back><svg class="icon back-icon" aria-hidden="true"><use href="#i-arrow"/></svg>Back</button>
+        <nav aria-label="Breadcrumb"><ol><li><a href="#/" data-home>Home</a></li><li aria-current="page">FAQ</li></ol></nav>
+      </div>
+      <header class="faq-header"><p class="kicker"><span></span>Member services</p><h1 id="faq-title" tabindex="-1">Frequently asked questions</h1>
+        <p>Find answers about your membership, your tokens and your next stay.</p></header>
+      <div class="faq-layout">
+        <div class="faq-tools"><label for="faq-search">Search questions</label>
+          <input type="search" id="faq-search" placeholder="Try “refund” or “owned week”">
+          <fieldset id="faq-topics"><legend>Browse by topic</legend>
+            <button type="button" class="chip" aria-pressed="true">All topics</button>
+            <button type="button" class="chip" aria-pressed="false">Resort Tokens</button>
+            <button type="button" class="chip" aria-pressed="false">Bookings and cancellations</button>
+            <button type="button" class="chip" aria-pressed="false">Loyalty tiers</button>
+            <button type="button" class="chip" aria-pressed="false">Exchanges and partners</button>
+            <button type="button" class="chip" aria-pressed="false">Ownership</button>
+            <button type="button" class="chip" aria-pressed="false">Airport transfers</button>
+            <button type="button" class="chip" aria-pressed="false">About the concierge</button>
+          </fieldset>
+        </div>
+        <div><p id="faq-status" role="status"></p><div id="faq-answers"></div></div>
+      </div>
+      <div class="faq-cta"><h2>Still have a question?</h2><button type="button" class="gold-button" data-signin data-concierge>Ask the concierge <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+    </section>
+    <script type="text/html" id="faq-content">
+      <section><h2>Resort Tokens</h2>
+        <details><summary>When do my Resort Tokens expire?</summary><p>Each credit expires 365 days after you receive it. Your oldest tokens are used first. You can check your account to see which tokens are nearing expiry.</p><small>Source: Resort Token Terms · Expiry</small></details>
+        <details><summary>Where can I spend my tokens?</summary><p>Check the resort listing to see whether it accepts Resort Tokens. Then check availability for your travel dates.</p><small>Source: Resort Token Terms · Where tokens can be used</small></details>
+        <details><summary>Which Hawaii resorts accept tokens?</summary><p>You can use tokens at GRI Coral Cove on Maui and GRI Lava Ridge on the Big Island. GRI Palm Bay on Oahu does not accept tokens.</p><small>Source: Hawaii Resort Guide · Resorts and tokens</small></details>
+        <details><summary>Can I send tokens to another member?</summary><p>You can transfer up to 2,000 RT per calendar month to another GRI member. Check the recipient carefully because transfers are final.</p><small>Source: Resort Token Terms · Transfers</small></details>
+        <details><summary>Can I get a refund on tokens I bought?</summary><p>Contact member services within 7 days of purchase for a refund on unused purchased tokens.</p><small>Source: Resort Token Terms · Buying tokens</small></details>
+      </section>
+      <section><h2>Bookings and cancellations</h2>
+        <details><summary>How far ahead can I book?</summary><p>The booking window is 10 months for Member tier, 12 months for Silver and 13 months for Gold. Your dates must be available.</p><small>Source: Reservations Policy · Booking windows</small></details>
+        <details><summary>What is the shortest stay I can book?</summary><p>The minimum stay is 2 nights, subject to availability.</p><small>Source: Reservations Policy · Minimum stay</small></details>
+        <details><summary>When can I cancel for a full token refund?</summary><p>Cancel at least 14 days before your scheduled check-in for a full token refund. Contact member services to request the cancellation.</p><small>Source: Cancellation Policy v2.0 · Standard refund</small></details>
+        <details><summary>What if I cancel less than 14 days before check-in?</summary><p>You forfeit 50% of the tokens for the stay. Contact member services to cancel before check-in.</p><small>Source: Cancellation Policy v2.0 · Late cancellation</small></details>
+        <details><summary>What happens if I miss my stay?</summary><p>A no-show forfeits all the tokens for the stay.</p><small>Source: Cancellation Policy v2.0 · No-shows</small></details>
+      </section>
+      <section><h2>Loyalty tiers</h2>
+        <details><summary>How do I qualify for Silver or Gold?</summary><p>Complete 8 nights in a calendar year for Silver or 20 for Gold. Your membership dues must be current to earn or keep either tier.</p><small>Source: Loyalty Programme · Tiers</small></details>
+        <details><summary>When will my tier upgrade appear?</summary><p>If you qualify, your upgrade takes effect within 7 days of the stay that completes the requirement.</p><small>Source: Loyalty Programme · Upgrades</small></details>
+        <details><summary>How many tokens do I earn for a stay?</summary><p>You earn 10 RT for each completed night. The nights count after your stay.</p><small>Source: Loyalty Programme · Earning tokens</small></details>
+      </section>
+      <section><h2>Exchanges and partners</h2>
+        <details><summary>When should I deposit my week for exchange?</summary><p>Deposit your week at least 60 days before the start of your owned week. Member services can help with the deposit.</p><small>Source: Partner Exchange Policy · Depositing a week</small></details>
+        <details><summary>Do my dues need to be current for an exchange?</summary><p>Yes. You must have paid the current year’s maintenance dues to request an exchange.</p><small>Source: Partner Exchange Policy · Eligibility</small></details>
+        <details><summary>How much does a partner exchange cost?</summary><p>Each exchange costs 40 RT. You can check your token balance before requesting an exchange.</p><small>Source: Partner Exchange Policy · Exchange fee</small></details>
+        <details><summary>How do I find a partner resort for my dates?</summary><p>Contact member services about partner resorts available for your requested stay.</p><small>Source: Partner Exchange Policy · Partner resorts</small></details>
+      </section>
+      <section><h2>Ownership</h2>
+        <details><summary>Where can I find my owned week?</summary><p>Your ownership record identifies your recurring vacation week. Member services can help you read the record.</p><small>Source: Ownership Guide · Owned weeks</small></details>
+        <details><summary>When are my maintenance dues due?</summary><p>Maintenance dues are due by 31 January each year. Your dues are current once you have paid for the current year.</p><small>Source: Ownership Guide · Maintenance dues</small></details>
+        <details><summary>Who can help me sell or transfer my ownership?</summary><p>Contact member services. They handle sales and transfers of ownership and can explain the steps for your record.</p><small>Source: Ownership Guide · Ownership changes</small></details>
+      </section>
+      <section><h2>Airport transfers</h2>
+        <details><summary>Does my resort offer an airport shuttle?</summary><p>Shuttle options depend on the resort and the airport where you arrive. Ask the resort concierge desk what is available for your trip.</p><small>Source: Airport Transfers FAQ · Airport shuttles</small></details>
+        <details><summary>Who can arrange an airport transfer?</summary><p>Ask your resort concierge desk to arrange a transfer. The desk can explain the available options before you travel.</p><small>Source: Airport Transfers FAQ · Arranging a transfer</small></details>
+        <details><summary>What arrival details should I share?</summary><p>Give the resort concierge desk your arrival airport and travel date so they can help coordinate your arrival.</p><small>Source: Airport Transfers FAQ · Arrival details</small></details>
+      </section>
+      <section><h2>About the concierge</h2>
+        <details><summary>Where do policy answers come from?</summary><p>The concierge looks up current GRI policy documents and quotes the exact sentence it used. You can open the citation to see the source.</p><small>Source: GRI concierge · Verify every quote</small></details>
+        <details><summary>What happens if the concierge cannot verify an answer?</summary><p>It tells you what it could not verify and directs you to a human member services agent for help.</p><small>Source: GRI concierge · Answer with care</small></details>
+        <details><summary>Whose account details can I see?</summary><p>As a member, you can see only your own account details, including your balance and completed nights.</p><small>Source: GRI system design · Reliability and security</small></details>
+        <details><summary>Can the concierge book or change my stay?</summary><p>A member services agent handles bookings, changes and cancellations. The concierge can explain the rules and check availability.</p><small>Source: GRI system design · Business rules</small></details>
+      </section>
+    </script>
+    <template id="faq-feedback"><div class="faq-feedback" role="group" aria-label="Was this helpful?"><span>Was this helpful?</span>
+      <button type="button">Yes</button><button type="button">No</button><span class="faq-thanks" role="status" tabindex="-1"></span></div></template>
     <div id="workspace" hidden class="wrap">
       <nav aria-label="Workspace views" class="workspace-nav">
         <button id="menu" type="button" class="secondary" aria-expanded="false" aria-controls="nav-items"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg> Workspace menu</button>
-        <div class="drawer-shade" hidden></div><div class="drawer"><p class="kicker">Your workspace</p><button type="button" class="icon-button" id="drawer-close" aria-label="Close workspace menu"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button><div id="nav-items"></div></div>
+        <div class="drawer-shade" hidden></div><div class="drawer"><p class="kicker">Your workspace</p><button type="button" class="icon-button" id="drawer-close" aria-label="Close workspace menu"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button><div id="nav-items"></div><a class="nav-button faq-nav" href="#/faq" data-faq><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>FAQ</a></div>
       </nav>
       <div class="workspace-main"><div class="crumbs"><button type="button" id="back-button" class="back-button"><svg class="icon back-icon" aria-hidden="true"><use href="#i-arrow"/></svg>Back</button><nav aria-label="Breadcrumb"><ol><li><a href="#/" id="crumb-home">Home</a></li><li id="crumb-view" aria-current="page"></li></ol></nav></div><header class="hero"><div><p id="view-role" class="kicker"></p><h1 tabindex="-1" id="view-title"></h1><p id="view-intro"></p><p id="system-state" role="status"></p></div></header><div id="view"></div></div>
     </div>
     </main>
-    <footer class="site-footer"><div class="wrap footer-inner"><div class="brand"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M4 29h40M9 25a15 15 0 0 1 30 0M16 25a8 8 0 0 1 16 0M8 34h32m-26 5h20M24 2v4M8 8l3 3m26 0 3-3"/></svg></span><span class="brand-text"><strong>GRI</strong><small>Global Resorts International</small></span></div><nav aria-label="Product resources"><a href="https://github.com/K-V-Raghava/hcl/blob/main/README.md">Documentation</a><a href="/docs">API reference</a><a href="https://github.com/K-V-Raghava/hcl/blob/main/PLATFORM.md">Platform</a></nav></div></footer>
+    <footer class="site-footer"><div class="wrap footer-inner"><div class="brand"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M4 29h40M9 25a15 15 0 0 1 30 0M16 25a8 8 0 0 1 16 0M8 34h32m-26 5h20M24 2v4M8 8l3 3m26 0 3-3"/></svg></span><span class="brand-text"><strong>GRI</strong><small>Global Resorts International</small></span></div><nav aria-label="Product resources"><a href="#/faq" data-faq>FAQ</a><a href="https://github.com/K-V-Raghava/hcl/blob/main/README.md">Documentation</a><a href="/docs">API reference</a><a href="https://github.com/K-V-Raghava/hcl/blob/main/PLATFORM.md">Platform</a></nav></div></footer>
   </div>
   <dialog id="sign-in" aria-labelledby="signin-title"><div class="entry">
     <button type="button" class="icon-button dialog-close" data-close aria-label="Close sign in"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>

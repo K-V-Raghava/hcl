@@ -34,6 +34,28 @@ def test_ui_serves_app_root(client: TestClient) -> None:
     assert response.text.count('data-region="') == 8
 
 
+def test_public_faq_serves_topics_and_answers(client: TestClient) -> None:
+    """Check that visitors receive all three FAQ links, topic filters and sourced questions.
+    The inert HTML keeps the accordions out of the landing page until the first visit."""
+    page = client.get("/ui/").text
+    assert page.count('href="#/faq" data-faq') == 3
+    assert 'id="faq-title" tabindex="-1">Frequently asked questions</h1>' in page
+    assert '<input type="search" id="faq-search"' in page
+    assert 'data-signin data-concierge' in page
+    template = page.split('<script type="text/html" id="faq-content">', 1)[1].split("</script>", 1)[0]
+    for topic in (
+        "Resort Tokens", "Bookings and cancellations", "Loyalty tiers", "Exchanges and partners",
+        "Ownership", "Airport transfers", "About the concierge",
+    ):
+        assert f'aria-pressed="false">{topic}</button>' in page
+        group = template.split(f"<section><h2>{topic}</h2>", 1)[1].split("</section>", 1)[0]
+        assert 3 <= group.count("<details><summary>") <= 5
+        assert group.count("<details>") == group.count("<small>Source: ")
+    assert "Cancellation Policy v2.0 · Standard refund" in template
+    assert "at least 14 days before your scheduled check-in" in template
+    assert "at least 60 days before the start of your owned week" in template
+
+
 @pytest.mark.parametrize(("asset", "mime"), [
     ("styles.css", "text/css"), ("app.js", "javascript"),
     ("assets/coast.svg", "image/svg+xml"), ("assets/mark.svg", "image/svg+xml"),
