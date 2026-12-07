@@ -9,8 +9,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .config import as_of, serving_bundle
-from .schemas import (BacktestMetric, ForecastHealth, ForecastPoint, Recommendation,
+from .config import as_of, paths, serving_bundle
+from .schemas import (BacktestMetric, ForecastHealth, ForecastPoint, PricingReport, Recommendation,
                       ResortForecast, ResortOutlook)
 
 router = APIRouter(prefix="/forecast", tags=["D1 forecasting"])
@@ -151,3 +151,15 @@ def data_quality() -> dict:
     """Expose the cleaning report bundled with the accepted model.
     Counts describe the synthetic training inputs for this run."""
     return _load("data_quality")
+
+
+@router.get("/pricing", response_model=PricingReport)
+def pricing() -> PricingReport:
+    """Return the synthetic pricing, retention and overbooking report.
+    The report is an independent evaluation artifact at the forecast root."""
+    try:
+        return PricingReport.model_validate(_read(paths().artifacts, "pricing_report"))
+    except FileNotFoundError as exc:
+        raise _err(404, "pricing_report_not_found", "Run the pricing simulation to publish a report.") from exc
+    except (OSError, ValueError) as exc:
+        raise _err(503, "pricing_report_unavailable", "The pricing report could not be read.") from exc

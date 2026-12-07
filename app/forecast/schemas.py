@@ -76,3 +76,97 @@ class ForecastHealth(BaseModel):
     gate_passed: bool
     mode: str
     generated_at: str
+
+
+class PricingRange(BaseModel):
+    """Mean and observed bounds across the seeded demand scenarios."""
+
+    mean: float
+    min: float
+    max: float
+
+
+class PricingEvaluation(BaseModel):
+    """Dates and seeds used for pricing selection and held-out scoring."""
+
+    start: date
+    end: date
+    tuning_start: date
+    tuning_end: date
+    tuning_seeds: list[int]
+    seeds: list[int]
+    resorts: int
+
+
+class PricingCohort(BaseModel):
+    """Policy metrics for a predefined group of resort-days."""
+
+    resort_days: int
+    policies: dict[str, dict[str, PricingRange]]
+
+
+class PricingSummary(BaseModel):
+    """Portfolio metrics, paired policy differences and demand cohorts."""
+
+    forecast_occupancy_wape: dict[str, float]
+    policies: dict[str, dict[str, PricingRange]]
+    lift: dict[str, PricingRange]
+    value_of_forecast: dict[str, PricingRange]
+    overbooking_lift: dict[str, PricingRange]
+    cohorts: dict[str, PricingCohort]
+
+
+class NightlyPrice(BaseModel):
+    """A proposed cash room price for one stay date."""
+
+    stay_date: date
+    price_usd: float = Field(gt=0)
+
+
+class ResortPricing(BaseModel):
+    """A resort's base tariff and proposed nightly price schedule."""
+
+    base_rate_usd: float = Field(gt=0)
+    average_rate_usd: float = Field(gt=0)
+    discounted_nights: int = Field(ge=0)
+    surcharge_nights: int = Field(ge=0)
+    nightly: list[NightlyPrice]
+
+
+class ResortBuffer(BaseModel):
+    """Proposed extra bookings, implied full-limit risk and simulated impact."""
+
+    rooms: int = Field(ge=0)
+    capacity_percent: float = Field(ge=0)
+    show_rate: float = Field(gt=0, le=1)
+    show_rate_by_lead_band: list[float]
+    lead_band_weights: list[float]
+    walk_probability_at_limit: float = Field(ge=0, le=0.02)
+    expected_walks: PricingRange
+    walked: PricingRange
+    net_revenue_usd: PricingRange
+    extra_room_nights_sold: PricingRange
+
+
+class ResortPricingRecommendation(BaseModel):
+    """Pricing and inventory recommendations for one canonical resort."""
+
+    resort_id: str
+    name: str
+    units: int = Field(gt=0)
+    pricing: ResortPricing
+    buffer: ResortBuffer
+
+
+class PricingReport(BaseModel):
+    """The synthetic pricing and retention artifact returned by the D1 API."""
+
+    as_of: date
+    model_version: str
+    forecast_method: str
+    synthetic: Literal[True]
+    evaluation: PricingEvaluation
+    parameters: dict[str, float]
+    assumptions: dict[str, object]
+    summary: PricingSummary
+    resorts: list[ResortPricingRecommendation]
