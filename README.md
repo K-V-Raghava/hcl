@@ -36,6 +36,15 @@ Run `make ui` in a separate terminal for Streamlit. For the container path, run 
 
 For live answers, configure an OpenRouter-hosted model in `.env` with `MOCK_LLM=false`, `LLM_PROVIDER=openrouter`, `LLM_MODEL` and `LLM_API_KEY`. The optional settings include `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT`. Start the API with `make api`.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Landing](docs/screenshots/01-landing-light.jpg) | ![Concierge live answer](docs/screenshots/05-concierge-live-answer.jpg) |
+| ![Token health](docs/screenshots/07-token-health-dark.jpg) | ![Forecast](docs/screenshots/09-forecast-dark.jpg) |
+
+All 13 views, light and dark, desktop and mobile: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
 ## Results at a glance
 
 | Area | Measured result | Source |
