@@ -323,3 +323,52 @@ def test_private_numbers_masked_at_model_boundary(conn: sqlite3.Connection, monk
         assert "M-0001" in prompt and "2026-12-01" in prompt
         assert all(value not in prompt for value in private)
         assert prompt.count("[number]") == len(private)
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Will my RT eventually expire?", "365 days"),
+    ("If I cancel a reservation, how early can I get my money back?", "14 days"),
+    ("Can my unused token purchase be reimbursed?", "7 days"),
+    ("Do I earn tokens for buying breakfast?", None),
+    ("What's the deadline for a ski deposit?", None),
+    ("How long before the spa credits expire?", None),
+    ("How long does an exchange take?", None),
+    ("Is an overnight parking pass available?", None),
+])
+def test_rule_applies_to_the_requested_subject(conn: sqlite3.Connection, question: str, expected: str | None) -> None:
+    """Exercise paraphrases and unrelated activities that share a rule word.
+    A price, expiry or deadline for a different activity must not support a claim."""
+    reply = concierge.answer(conn, question, MEMBER)
+    if expected is None:
+        assert reply.status == "abstained" and not reply.citations
+    else:
+        assert reply.status == "answered" and expected in reply.citations[0].quote
+
+
+def test_contact_clause_has_no_search_terms(conn: sqlite3.Connection) -> None:
+    """Mask a contact clause before routing, search and verification.
+    A routing keyword embedded in an email and the phone label must not change a refund request."""
+    plain = "What's the refund window?"
+    question = "My email is balance@example.test and my phone is 415-555-0199, " + plain
+    assert concierge.policy_query(question, "policy") == concierge.policy_query(plain, "policy")
+    reply = concierge.answer(conn, question, MEMBER)
+    assert reply.intent == "policy" and reply.status == "answered" and "14 days" in reply.answer
+
+
+@pytest.mark.parametrize(("question", "chunks", "missing"), [
+    ("How often does the airport shuttle run and what does an exchange cost?", ["exchange-1.0#exchange-fee"], "first"),
+    ("When is check-in and what is the cost to park?", ["reservations-1.0#arrival-and-departure"], "second"),
+    ("What does an exchange cost and how can I arrange an airport transfer?",
+     ["exchange-1.0#exchange-fee", "airport-faq-1.0#arranging-a-transfer"], None),
+    ("What is the parking fee and how often does the shuttle run?", [], None),
+])
+def test_each_question_needs_its_own_evidence(conn: sqlite3.Connection, question: str,
+                                               chunks: list[str], missing: str | None) -> None:
+    """Search and verify two different subjects through the actual policy index.
+    A partial answer identifies the missing part and stays out of the shared answer cache."""
+    reply = concierge.answer(conn, question, MEMBER)
+    assert [c.chunk_id for c in reply.citations] == chunks
+    assert reply.status == ("answered" if chunks else "abstained")
+    if missing:
+        assert f"couldn't verify the {missing} part" in reply.answer and reply.reason == "partial_evidence"
+    assert bool(concierge._policy_cache) == bool(chunks and not missing)

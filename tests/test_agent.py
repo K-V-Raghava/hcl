@@ -249,6 +249,34 @@ def test_token_use_preserves_verified_resort_list(conn: sqlite3.Connection) -> N
     assert "85 RT" in reply.answer and "Palm Bay" not in reply.answer and reply.citations[0].quote == HAWAII
 
 
+@pytest.mark.parametrize(("destination", "name", "accepts"), [
+    ("Palm Bay", "GRI Palm Bay", False), ("Oahu", "GRI Palm Bay", False), ("Maui", "GRI Coral Cove", True),
+])
+def test_named_destination(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch,
+                           destination: str, name: str, accepts: bool) -> None:
+    """Resolve a property or island to its catalog flag and its own sentence.
+    A preceding sentence about the opposite acceptance decision must not be quoted."""
+    text = "GRI Coral Cove on Maui accepts Resort Tokens. GRI Palm Bay on Oahu does not accept Resort Tokens."
+    hit = _chunk("hawaii-1.0#resorts-and-tokens", text)
+    monkeypatch.setattr(concierge, "search_policies", lambda *args, **kwargs: [hit])
+    reply = concierge.answer(conn, f"Can I spend my RT at {destination}?", "M-0001")
+    assert reply.status == "answered" and name in reply.citations[0].quote
+    assert reply.answer.startswith(name + (" accepts" if accepts else " does not accept"))
+    assert [(r["name"], r["accepts_tokens"]) for r in reply.tools[0].result["resorts"]] == [(name, accepts)]
+    assert not tools.mentions_place("Availability depends on the resort.", "Vail")
+
+
+def test_documented_shuttle_frequency(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify both parts when a fixture actually documents the shuttle interval.
+    This distinguishes a missing schedule in the current FAQ from a blanket refusal to answer frequency."""
+    shuttle = _chunk("airport-faq-1.0#shuttle", "The airport shuttle runs every 20 minutes.")
+    fee = _chunk("exchange-1.0#exchange-fee", "Each exchange costs 40 RT.")
+    monkeypatch.setattr(concierge, "search_policies", lambda conn, query, k: [shuttle] if "shuttle" in query else [fee])
+    reply = concierge.answer(conn, "How often does the airport shuttle run and what does an exchange cost?", "M-0001")
+    assert reply.status == "answered" and reply.reason is None
+    assert reply.answer == shuttle.text + " " + fee.text
+
+
 def test_refund_has_exact_citation(conn: sqlite3.Connection) -> None:
     """A policy-only question skips SQL and cites the current cancellation rule.
     The answer contains the verified 14-day deadline word for word."""

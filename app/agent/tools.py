@@ -2,6 +2,7 @@
 """Each lookup uses bound SQL parameters and returns only fields allowed in the response."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date, timedelta
 
@@ -52,10 +53,23 @@ def completed_nights(conn: sqlite3.Connection, member_id: str, year: int) -> int
     return row[0]
 
 
+def mentions_place(text: str, place: str) -> bool:
+    """Match a complete place name without treating it as search syntax.
+    Word boundaries keep the city Vail from matching the word availability."""
+    return re.search(rf"(?<!\w){re.escape(place)}(?!\w)", text, re.I) is not None
+
+
+def resort_mentions(question: str, resort: dict) -> list[str]:
+    """Identify a listed resort name or city written as whole words in the question.
+    Members can omit the GRI prefix when asking about a property."""
+    names = (resort["name"].removeprefix("GRI "), resort["city"])
+    return [name for name in names if mentions_place(question, name)]
+
+
 def find_resorts(conn: sqlite3.Connection, region: str | None = None,
-                accepts_tokens: bool | None = None) -> list[dict]:
-    """List the resorts matching any supplied region and token acceptance filters.
-    Optional predicates are fixed SQL fragments so region lookups can use the index."""
+                accepts_tokens: bool | None = None, token_question: str | None = None) -> list[dict]:
+    """Look up resorts by region or token acceptance using bound filter values.
+    For token questions, return named properties even when cash-only, or list participating resorts."""
     predicates, params = [], []
     if region is not None:
         predicates.append("region = ?")
@@ -67,7 +81,11 @@ def find_resorts(conn: sqlite3.Connection, region: str | None = None,
     rows = conn.execute(
         "SELECT resort_id, name, city, accepts_tokens FROM resorts" + where + " ORDER BY resort_id", params,
     )
-    return [dict(row, accepts_tokens=bool(row["accepts_tokens"])) for row in rows]
+    resorts = [dict(row, accepts_tokens=bool(row["accepts_tokens"])) for row in rows]
+    if token_question is not None:
+        named = [row for row in resorts if resort_mentions(token_question, row)]
+        return named or [row for row in resorts if row["accepts_tokens"]]
+    return resorts
 
 
 def check_availability(conn: sqlite3.Connection, region: str, start: date, end: date) -> list[dict]:

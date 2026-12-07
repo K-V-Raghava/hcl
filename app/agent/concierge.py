@@ -38,22 +38,24 @@ MIN_SCORE = 0.01
 _SEARCH_HINTS = {"upgrade": "Silver Gold status completed nights", "token_use": "accept Resort Tokens"}
 _STOP = set("""a about all am an and any are as at be before by can could do does for from get gri
     have how i if in is it may me member members membership my of on or our please policy policies
-    programme guide rule rules resort resorts s
-    that the their them they there these this to what when where which who will with would you your
-    coral cove palm bay lava ridge maui oahu big island hawaiian""".split())
-_STOP.update(" ".join(router.REGIONS).lower().split())
+    programme guide rule rules resort resorts s ever eventually back just actually often long much should want
+    that the their them they there these this to what when where which who will with would you your""".split())
+_REGION_WORDS = set(" ".join(router.REGIONS).lower().split()) | {"hawaiian"}
 _SYNONYMS = {"qualify": "tier", "upgrade": "tier", "upgrades": "tier", "status": "tier",
              "tiers": "tier", "tokens": "token", "rt": "token", "refunds": "refund", "cancellation": "cancel",
-             "redeeming": "redeem", "redemption": "redeem", "redemptions": "redeem",
+             "redeemed": "redeem", "redeeming": "redeem", "redemption": "redeem", "redemptions": "redeem",
              "credited": "credit", "credits": "credit", "disappear": "expire", "swap": "exchange",
              "costs": "fee", "cost": "fee", "fees": "fee", "price": "fee", "charge": "fee", "charged": "fee",
              "swapping": "exchange", "swaps": "exchange", "exchanging": "exchange", "trade": "exchange",
              "bought": "purchase", "buy": "purchase", "buying": "purchase", "purchased": "purchase",
              "refunded": "refund", "refundable": "refund", "depositing": "deposit", "parking": "park",
              "expiry": "expire", "expires": "expire", "expiration": "expire", "earning": "earn",
-             "transfers": "transfer", "accepts": "accept"}
+             "transfers": "transfer", "accepts": "accept", "reimburse": "refund", "reimbursed": "refund",
+             "reimbursement": "refund", "reservation": "stay", "annual": "year", "yearly": "year",
+             "nights": "night", "shuttles": "shuttle", "cancellations": "cancel", "forfeits": "forfeit",
+             "advance": "ahead", "soon": "early", "arrive": "checkin"}
 # A price, time or unit is a requested fact. Alone it cannot identify the activity being priced or timed.
-_FACETS = set("fee refund deadline expire window time days day many much long far early ahead current full".split())
+_FACETS = set("fee refund deadline expire window time timing duration days day many length far early ahead current full".split())
 _CONTEXT = set("owned week partner token pay paying must need take per mean".split())
 _RULE_WORDS = {"exchange", "deposit", "dues", "book", "expire", "earn", "fee", "refund"}
 _Model = TypeVar("_Model", bound=BaseModel)
@@ -170,32 +172,70 @@ def _call(tracer: Tracer, system: str, user: str, schema: type[_Model], mock: Ca
         return cast(_Model, result.data)
 
 
+def _normalise_phrases(text: str) -> str:
+    """Translate common ways of asking for a refund, expiry or frequency.
+    Preserve the object of a request so unrelated credits, fees or refunds still need their own evidence."""
+    text = re.sub(r"\b(money|cash|(?:resort )?tokens?|credits?|rt)\s+back\b", r"\1 refund", text, flags=re.I)
+    text = re.sub(r"\b(money|cash) refund\b", "refund", text, flags=re.I)
+    text = re.sub(r"\bget (?:it|them) back\b", "refund", text, flags=re.I)
+    text = re.sub(r"\brun out\b", "expire", text, flags=re.I)
+    if re.search(r"\bhow long\b", text, re.I):
+        text = re.sub(r"\b(?:(?:stay |remain )?valid|good for|last)\b", "expire", text, flags=re.I)
+        text = re.sub(r"\bhow long\b", "duration", text, flags=re.I)
+    if re.search(r"\bhow much\b", text, re.I):
+        text = re.sub(r"\bpay\b", "fee", text, flags=re.I)
+    return re.sub(r"\bhow often\b", "frequency", text, flags=re.I)
+
+
+def _policy_text(masked: str) -> str:
+    """Drop contact details and their carrier clauses from the already masked request.
+    Retain punctuation in ordinary questions so distinct sub-questions can still be identified."""
+    placeholder = r"\[(?:email|number|name)\]"
+    if not re.search(placeholder, masked, re.I):
+        return masked
+    clauses = re.split(r"[,;.!?\n]+\s*|\s+and\s+|\s+(?=(?:what|how|when|where|which)\b)", masked, flags=re.I)
+    return " and ".join(part.strip() for part in clauses if part.strip() and not re.search(placeholder, part, re.I))
+
+
 def _terms(text: str) -> set[str]:
     """Extract content words, folding common inflections and equivalent membership terminology.
     For example, an upgrade question can match a section describing Silver status."""
-    # Strip branded names such as "GRI Sorrento Lodge" without another database lookup.
-    text = re.sub(r"\bGRI\s+(?:[A-Z][\w'’-]*\s+){1,3}(?:Retreat|Lodge|Gardens|Haven)\b", "", text)
-    text = re.sub(r"\brun out\b", "expire", text, flags=re.I)
+    text = re.sub(r"\bcheck[- ](in|out)\b", r"check\1", _normalise_phrases(text), flags=re.I)
     words = re.findall(r"[a-z]+", text.casefold())
-    return {_SYNONYMS.get(word, word) for word in words if word not in _STOP}
+    terms = {_SYNONYMS.get(word, word) for word in words if word not in _STOP}
+    if words[:1] == ["when"]:
+        terms.add("timing")
+    return terms
 
 
 def _on_topic(intent: Intent, wanted: set[str], text: str, section: str) -> bool:
     """Require the requested fact in the sentence and its subject in the sentence or heading.
     A price needs the named activity, and a refund for a purchase needs evidence about purchases."""
+    if intent in {"out_of_scope", "handoff"}:
+        return False
     words, heading = _terms(text), _terms(section)
     context = words | heading
-    if "check-in" in text.lower():
+    if "checkin" in words:
         context.add("stay")
+    subjects = wanted - _FACETS - _CONTEXT
+    if "frequency" in wanted:
+        subjects -= {"frequency", "run"}
+        frequency = re.search(r"\b(every (?:[\w-]+ )?(?:minutes?|hours?|days?)|hourly|daily|weekly)\b", text, re.I)
+        return bool(subjects and subjects <= context and frequency)
+    if ("time" in wanted or subjects in ({"checkin"}, {"checkout"})) and not wanted & {"refund", "fee", "expire"}:
+        return bool(subjects and subjects <= context and
+                    re.search(r"\b(?:\d+(?::\d+)?\s*[ap]m|noon|midnight)\b", text, re.I))
     if "fee" in wanted:
-        subjects = wanted - _FACETS - _CONTEXT
         price = "fee" in words or "free" in words or ("fee" in heading and re.search(r"\d+\s*RT\b", text, re.I))
         return bool(subjects and subjects <= context and price)
     if "refund" in wanted:
-        subjects = wanted - _FACETS - _CONTEXT - {"close", "check"}
+        subjects = wanted - _FACETS - _CONTEXT - {"close", "booking"}
         return ("refund" in words or "forfeit" in words) and subjects <= context and (
             ("purchase" in wanted) == ("purchase" in context))
     if intent == "upgrade":
+        qualifiers = subjects - {"loyalty", "tier", "eligible", "based", "completed", "night", "earn"}
+        if not qualifiers <= context:
+            return False
         tiers = wanted & {"silver", "gold"}
         if tiers and not tiers & words:
             return False
@@ -203,44 +243,63 @@ def _on_topic(intent: Intent, wanted: set[str], text: str, section: str) -> bool
             return "book" in words and bool(context & {"silver", "gold", "tier"})
         return bool(words & {"silver", "gold", "tier"}) and bool(re.search(r"night|dues|requir|qualif|eligib", text, re.I))
     if intent == "token_use":
-        subjects = wanted - _FACETS - _CONTEXT - {"use", "redeem", "accept", "spend"}
+        subjects -= {"use", "redeem", "accept", "spend", "work"} | _REGION_WORDS
         return subjects <= context and "token" in words and bool(
             re.search(r"\b(accept|participat|redeem|use|spend|pay)\w*", text, re.I))
-    if "airport" in wanted:
+    if wanted & {"airport", "shuttle"}:
         subjects = wanted - _FACETS - _CONTEXT - {"arrange", "arranging", "reach", "through", "hotel", "shuttle"}
         return subjects <= context and bool(words & {"airport", "shuttle"})
     if "expire" in wanted:
         subjects = wanted - _FACETS - {"last"}
-        return "expire" in words and subjects <= context
+        return "expire" in words and bool(subjects & {"credit", "token"}) and subjects <= context
     if "dues" in wanted and "mean" in wanted:
-        return "dues" in words
+        return subjects <= context and "dues" in words
     if "deposit" in wanted or ("exchange" in wanted and wanted & {"far", "early", "deadline"}):
+        # A deposit sentence may call it simply a week. Other subjects still need support.
+        qualifiers = subjects - {"deposit", "exchange", "put", "require", "formal", "quick", "says", "stay"}
+        if not qualifiers <= context:
+            return False
         if wanted & {"deadline", "far", "early"}:
             return "deposit" in context and bool(re.search(r"\b\d+\s+(?:days?|weeks?|months?)\b", text, re.I))
         return "deposit" in words
     if "exchange" in wanted:
-        return bool(words & {"exchange", "deposit"})
+        if wanted & {"duration", "timing"}:
+            return subjects <= words and bool(re.search(r"\b(takes?|within|scheduled)\b", text, re.I)
+                                              and re.search(r"\b\d+\s+(?:days?|weeks?|hours?)\b", text, re.I))
+        return subjects <= context and "exchange" in words
     if "earn" in wanted:
-        return "earn" in words
-    anchors = wanted - _FACETS - _CONTEXT - {"back"}
-    return bool(anchors and anchors <= context and wanted & words)
+        return subjects <= context and "earn" in words
+    return bool(subjects and subjects <= context and wanted & words)
 
 
 def policy_query(question: str, intent: Intent) -> str:
     """Expand common member terminology before retrieval as well as during quote selection.
     Including both phrasings lets the same query find formal policies and plain-language guides."""
-    question = re.sub(r"\brun out\b", "expire", question, flags=re.I)
+    question = _normalise_phrases(_policy_text(_model_question(question)))
     words = re.findall(r"[a-z]+", question.lower())
     expanded = dict.fromkeys(_SYNONYMS[word] for word in words if word in _SYNONYMS
-                             and _SYNONYMS[word] in {"fee", "exchange", "purchase", "expire"})
-    return " ".join(filter(None, (question, " ".join(expanded), _SEARCH_HINTS.get(intent, ""))))
+                             and _SYNONYMS[word] in {"fee", "exchange", "purchase", "expire", "refund"})
+    terms = [word for word in words if word not in _STOP or word in {"resort", "gri"}]
+    hints = _SEARCH_HINTS.get(intent, "")
+    if _terms(question) - {"time", "timing"} in ({"checkin"}, {"checkout"}):
+        hints = "arrival departure"
+    return " ".join(filter(None, (" ".join(terms), " ".join(expanded), hints)))
 
 
 def _subjects(question: str) -> list[str]:
     """Identify up to two explicitly asked questions.
     Split at a question mark or a conjunction followed by a fresh question word."""
-    return re.split(r"(?:[?]\s+(?:and\s+)?|\band\s+)(?=(?:how|what|when|where|which|why|who|can|do|does|is|are)\b)",
+    return re.split(r"(?:[?]\s+(?:and\s+)?|\band\s+)(?=(?:how|what|when|where|which|why|who|can|could|will|do|does|is|are)\b)",
                     question, maxsplit=1, flags=re.I)
+
+
+def _policy_parts(question: str, intent: Intent) -> list[tuple[str, Intent]]:
+    """Keep the request route for a single question or resolve each explicit part separately.
+    An upgrade in the first part must not add tier hints to an expiry question in the second."""
+    parts = _subjects(question)
+    if len(parts) == 1:
+        return [(question, intent)]
+    return [(part, router.label(part) or "policy") for part in parts]
 
 
 def _authoritative_hits(conn: sqlite3.Connection, hits: list[Evidence],
@@ -255,15 +314,15 @@ def _authoritative_hits(conn: sqlite3.Connection, hits: list[Evidence],
     policies = [hit for hit in hits if authority.get(hit.chunk_id) == "policy"]
     if not policies or not {"guide", "faq"}.intersection(authority.values()):
         return hits, []
-    subjects = [_terms(part) for part in _subjects(question)]
+    subjects = [(_terms(part), route) for part, route in _policy_parts(question, intent)]
     # A common fact such as "fee" is only comparable if both chunks support the same subject.
     topics: dict[str, set[tuple[int, str]]] = {}
     for hit in hits:
         terms = _terms(hit.section + " " + hit.text)
         topics[hit.chunk_id] = set()
-        for index, subject in enumerate(subjects):
+        for index, (subject, route) in enumerate(subjects):
             rules = subject & _RULE_WORDS & terms
-            if rules and _on_topic(intent, subject, hit.text, hit.section):
+            if rules and _on_topic(route, subject, hit.text, hit.section):
                 topics[hit.chunk_id].update((index, rule) for rule in rules)
     kept, losers = [], []
     for hit in hits:
@@ -281,53 +340,68 @@ def _authoritative_hits(conn: sqlite3.Connection, hits: list[Evidence],
     return kept, losers
 
 
-def _select_quotes(question: str, intent: Intent, candidates: list[Citation], records: list[ToolResult]) -> list[Citation]:
-    """Choose one complete quote per distinct question, preferring direct and quantitative answers.
-    Skip a second question already covered by the first quote, and break tier ties with account facts."""
+def _select_quotes(question: str, intent: Intent, candidates: list[Citation],
+                   records: list[ToolResult], eligible: dict[str, set[str]] | None = None) -> list[Citation | None]:
+    """Choose one complete quote or a missing result for each explicit sub-question.
+    Prefer a matching location and a direct answer, breaking tier ties with verified account facts."""
     preferred = ""
+    resorts = []
     for record in records:
         if record.name == "completed_nights":
             preferred = templates.nights_tier(record.result["nights"]).lower()
+        elif record.name == "find_resorts":
+            resorts = record.result["resorts"]
     if any(record.result.get("dues_current") is False for record in records):
         preferred = "dues"
 
-    selected: list[Citation] = []
-    for subject in _subjects(question):
+    selected: list[Citation | None] = []
+    for subject, route in _policy_parts(question, intent):
         wanted = _terms(subject)
-        if any(_on_topic(intent, wanted, c.quote, c.section) for c in selected):
-            continue
-        quantity = bool(wanted & {"fee", "refund", "deadline", "many", "much", "early", "far", "expire"}
-                        or re.search(r"\bwhen\b", subject, re.I) or (intent == "upgrade" and preferred))
+        if selected and selected[-1] and re.search(r"\b(?:they|them)\b", subject, re.I):
+            wanted |= _terms(selected[-1].quote) & {"credit", "token"}
+        places = [place for row in resorts for place in tools.resort_mentions(subject, row)]
+        for place in places:
+            wanted -= _terms(place)
+        if route == "token_use" and wanted & {"use", "spend", "accept"}:
+            wanted.add("redeem")
+        region = router.extract_region(subject)
+        quantity = bool(wanted & {"fee", "refund", "deadline", "many", "early", "far", "expire"}
+                        or re.search(r"\bwhen\b", subject, re.I) or (route == "upgrade" and preferred))
         best = None
         chosen = None
         for citation in candidates:
-            if not _on_topic(intent, wanted, citation.quote, citation.section):
+            if eligible is not None and citation.chunk_id not in eligible[subject]:
+                continue
+            if not _on_topic(route, wanted, citation.quote, citation.section):
                 continue
             words = _terms(citation.quote)
             numeric = quantity and bool(re.search(r"\d", citation.quote))
-            score = (len(wanted & words) + numeric, numeric, preferred in words)
+            named = any(tools.mentions_place(citation.quote, place) for place in places)
+            if places and not named and re.search(r"\bGRI\b", citation.quote, re.I):
+                continue
+            local = bool(region and tools.mentions_place(citation.quote, region))
+            overlap = len((wanted - _CONTEXT) & words)
+            heading = len((wanted - _CONTEXT - _FACETS) & _terms(citation.section))
+            score = (named, local, overlap + numeric, numeric, preferred in words, heading)
             if best is None or score > best:
                 best, chosen = score, citation
-        if chosen is None:
-            return []
         selected.append(chosen)
     return selected
 
 
-def _mock_draft(question: str, evidence: list[Evidence], records: list[ToolResult], intent: Intent) -> dict:
+def _mock_draft(question: str, evidence: list[Evidence], records: list[ToolResult], intent: Intent,
+                eligible: dict[str, set[str]]) -> dict:
     """Draft from the same authority-filtered passages visible to the provider.
     A weak top match or a question with no supported subject produces empty claims."""
-    terms = _terms(policy_query(question, intent))
     candidates = []
-    if terms & _terms(evidence[0].text + " " + evidence[0].section):
-        for item in evidence:
-            for quote in source_sentences(item.text):
-                if is_injection_like(quote):
-                    log.info("sentence_stripped chunk_id=%s reason=injection_like", item.chunk_id)
-                    continue
-                candidates.append(Citation(chunk_id=item.chunk_id, doc_title=item.doc_title, section=item.section,
-                                           version=item.version, quote=quote))
-    selected = _select_quotes(question, intent, candidates, records)
+    for item in evidence:
+        for quote in source_sentences(item.text):
+            if is_injection_like(quote):
+                log.info("sentence_stripped chunk_id=%s reason=injection_like", item.chunk_id)
+                continue
+            candidates.append(Citation(chunk_id=item.chunk_id, doc_title=item.doc_title, section=item.section,
+                                       version=item.version, quote=quote))
+    selected = [c for c in _select_quotes(question, intent, candidates, records, eligible) if c is not None]
     return {"answer": " ".join(c.quote for c in selected),
             "claims": [{"chunk_id": c.chunk_id, "quote": c.quote} for c in selected]}
 
@@ -365,9 +439,11 @@ def _facts(conn: sqlite3.Connection, turn: _Turn, member_id: str, records: list[
     if intent == "balance":
         wallet = _lookup(records, conn, tools.get_balance, member_id=member_id, as_of=today)
         return templates.balance(**wallet)
-    resorts = _lookup(records, conn, tools.find_resorts, region=region, accepts_tokens=True)
+    question = _policy_text(_model_question(turn.question))
+    resorts = _lookup(records, conn, tools.find_resorts, region=region, token_question=question)
+    named = any(tools.resort_mentions(question, row) for row in resorts)
     wallet = _lookup(records, conn, tools.get_balance, member_id=member_id, as_of=today)
-    return templates.token_use(region, resorts, wallet["balance_rt"])
+    return templates.token_use(region, resorts, wallet["balance_rt"], named=named)
 
 
 def _prompt(question: str, member_id: str, records: list[ToolResult], evidence: list[Evidence]) -> str:
@@ -404,11 +480,12 @@ def _mask_number(match: re.Match[str]) -> str:
 
 
 def _verified(draft: DraftAnswer, evidence: list[Evidence], records: list[ToolResult],
-              intent: Intent, question: str) -> _Reply:
+              intent: Intent, question: str, eligible: dict[str, set[str]] | None = None) -> _Reply:
     """Decide whether the policy portion can be shown and attach its verified sources.
     Render only kept quotes so uncited prose cannot borrow credibility from an unrelated valid claim."""
     citations, _ = verify_claims(draft.claims, evidence)
-    kept = _select_quotes(question, intent, citations, records)
+    parts = _select_quotes(question, intent, citations, records, eligible)
+    kept = [part for part in parts if part is not None]
     remaining_text = " ".join(draft.answer.split())
     for citation in citations:
         if citation not in kept:
@@ -427,8 +504,12 @@ def _verified(draft: DraftAnswer, evidence: list[Evidence], records: list[ToolRe
         for citation in kept:
             allowed.update(unsupported_numbers(citation.quote, set()))
         if not unsupported_numbers(remaining_text, allowed):
-            quotes = dict.fromkeys(citation.quote for citation in kept)
-            return _Reply("answered", " ".join(quotes), citations=kept)
+            sentences = []
+            for position, part in zip(("first", "second"), parts):
+                sentences.append(part.quote if part else f"I couldn't verify the {position} part of your question.")
+            return _Reply("answered", " ".join(dict.fromkeys(sentences)),
+                          "partial_evidence" if None in parts else None,
+                          list({c.quote: c for c in kept}.values()))
         reason = "unsupported_numbers"
     METRICS.incr(f"draft_stripped:{reason}")
     log.warning("draft_stripped reason=%s", reason)
@@ -439,11 +520,26 @@ def _policy(conn: sqlite3.Connection, question: str, member_id: str, intent: Int
             records: list[ToolResult], tracer: Tracer) -> _Reply:
     """Retrieve current policy and draft only when the best hit clears the score floor.
     Limit each passage to keep the prompt compact and give the mock the same visible text as the provider."""
+    safe_question = _model_question(question)
+    subject_text = _policy_text(safe_question)
     with tracer.stage("search"):
-        hits = search_policies(conn, policy_query(question, intent), k=settings.top_k)
-        if not hits or hits[0].score < MIN_SCORE:
-            return _Reply("abstained", templates.abstain(), "no_evidence" if not hits else "low_score")
-        hits, losers = _authoritative_hits(conn, hits, question, intent)
+        chunks: dict[str, Evidence] = {}
+        eligible: dict[str, set[str]] = {}
+        reason = "no_evidence"
+        for part, route in _policy_parts(subject_text, intent):
+            query = policy_query(part, route)
+            ranked = search_policies(conn, query, k=settings.top_k)
+            eligible[part] = set()
+            if ranked and ranked[0].score >= MIN_SCORE:
+                if (_terms(query) - _REGION_WORDS) & _terms(ranked[0].text + " " + ranked[0].section):
+                    eligible[part] = {hit.chunk_id for hit in ranked if hit.score >= MIN_SCORE}
+                for hit in ranked:
+                    chunks.setdefault(hit.chunk_id, hit)
+            elif ranked:
+                reason = "low_score"
+        if not chunks:
+            return _Reply("abstained", templates.abstain(), reason)
+        hits, losers = _authoritative_hits(conn, list(chunks.values()), subject_text, intent)
     # A cut mid-sentence can reverse the meaning. Stop at a complete sentence when trimming.
     evidence = []
     for hit in hits:
@@ -453,15 +549,16 @@ def _policy(conn: sqlite3.Connection, question: str, member_id: str, intent: Int
             text = text[:end]
         evidence.append(hit.model_copy(update={"text": text}))
     try:
-        safe_question = _model_question(question)
-        draft = _call(tracer, _PROMPTS["answer"], _prompt(safe_question, member_id if records else "", records, evidence),
-                      DraftAnswer, lambda: _mock_draft(safe_question, evidence, records, intent))
+        instruction = (_PROMPTS["answer"] + " Answer each supported part, even if another part lacks evidence."
+                       " Prefer a sentence naming the requested resort, island or region when available.")
+        draft = _call(tracer, instruction, _prompt(safe_question, member_id if records else "", records, evidence),
+                      DraftAnswer, lambda: _mock_draft(subject_text, evidence, records, intent, eligible))
     except llm_client.LLMError:
         reply = _Reply("handoff", templates.handoff(), "llm_invalid_output")
     else:
         with tracer.stage("verify"):
-            reply = _verified(draft, evidence, records, intent, safe_question)
-    if losers and reply.reason:
+            reply = _verified(draft, evidence, records, intent, subject_text, eligible)
+    if losers and reply.status == "abstained":
         reply.reason += " (conflict_flagged: " + ", ".join(losers) + ")"
     return reply
 
@@ -479,7 +576,14 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
     intent: Intent | None = None
     try:
         with tracer.stage("label"):
-            intent = router.label(question)
+            masked = _model_question(question)
+            request = _policy_text(masked)
+            if is_injection_like(question):
+                intent = "out_of_scope"
+            else:
+                intent = router.label(request)
+                if intent == "out_of_scope" and any(router.label(part) == "policy" for part in _subjects(request)):
+                    intent = "policy"
             other = router.other_member_id(question, member_id)
             if session and intent is None and not other:
                 elliptical = re.match(r"^\s*(?:what about|how about|and)\b", question, re.I) or len(question.split()) <= 4
@@ -492,7 +596,7 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
 
             # Check before the fallback classifier so an ambiguous, already-answered question costs zero calls.
             if not other and not previous and intent in (None, "policy"):
-                cache_key = _policy_key(conn, question)
+                cache_key = _policy_key(conn, request)
                 if cache_key:
                     with tracer.stage("cache"):
                         reply = _recent(_policy_cache, cache_key)
@@ -501,16 +605,16 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
                         METRICS.incr("cache_hit:policy")
             if intent is None and not other:
                 try:
-                    intent = _call(tracer, _PROMPTS["label"], _model_question(question),
+                    intent = _call(tracer, _PROMPTS["label"], masked,
                                    Label, lambda: {"intent": "policy"}, model=settings.llm_label_model or None).intent
                 except llm_client.LLMError:
                     intent = "policy"
                     cache_key = None  # The fallback must not seed a shared answer.
             intent = intent or "policy"
 
-        region = router.extract_region(question) or (previous.region if previous else None)
-        stay = router.extract_stay(question, settings.as_of) or (previous.stay if previous else None)
-        turn = _Turn(question, intent, region, stay)
+        region = router.extract_region(request) or (previous.region if previous else None)
+        stay = router.extract_stay(request, settings.as_of) or (previous.stay if previous else None)
+        turn = _Turn(masked, intent, region, stay)
         if other:
             METRICS.incr("refusal:other_member")
             log.info("refusal request_id=%s reason=other_member", tracer.request_id)
@@ -534,7 +638,7 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
                     else:
                         METRICS.incr("cache_miss:policy")
                 reply = _policy(conn, policy_question, member_id, intent, records, tracer)
-                if intent == "policy" and cache_key and reply.status == "answered":
+                if intent == "policy" and cache_key and reply.status == "answered" and reply.reason is None:
                     reply.mock = llm_client.settings.mock_llm and tracer.llm_calls > 0
                     _store(_policy_cache, cache_key, reply, _CACHE_CAPACITY)
         if session and not other:

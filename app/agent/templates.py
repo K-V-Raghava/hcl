@@ -48,12 +48,15 @@ def upgrade(tier: str, dues_current: bool, nights: int, year: int) -> str:
     return f"{facts} Your dues are current, but you have not reached the next tier."
 
 
-def token_use(region: str | None, resorts: list[dict], balance_rt: int) -> str:
-    """List the resorts that accept tokens and the signed-in member's available balance.
-    Keep these SQL facts visible even if the supporting policy cannot be verified."""
+def token_use(region: str | None, resorts: list[dict], balance_rt: int, named: bool = False) -> str:
+    """State acceptance at the requested properties or list participating resorts in the region.
+    Use the recorded SQL flags for both positive and negative answers."""
     where = f" in {region}" if region else ""
     names = ", ".join(row["name"] for row in resorts)
     text = f"Resorts accepting tokens{where}: {names}." if names else f"No resort{where} accepts tokens."
+    if named:
+        text = " ".join(f"{row['name']} {'accepts' if row['accepts_tokens'] else 'does not accept'} tokens."
+                        for row in resorts)
     return f"{text} Your balance is {balance_rt:,} RT."
 
 

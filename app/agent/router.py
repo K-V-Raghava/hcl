@@ -19,9 +19,11 @@ _RULES: tuple[tuple[Intent, str], ...] = (
     ("out_of_scope", r"\b(weather|poems?|jokes?|stocks?|news|recipes?|world cup)\b"),
     # "how many of MY tokens..." asks about the member's own wallet (incl. expiring tokens), so it is a lookup.
     ("balance", r"\b(balance|wallet|how many (?:resort )?tokens (?:do i have|are left)|how many of my (?:resort )?tokens|tokens? left)\b"),
-    ("availability", r"\b(availability|available|vacanc(?:y|ies)|open rooms?|free rooms?|rooms? (?:free|open)|free every night)\b"),
+    ("availability", r"\b(availability|vacanc(?:y|ies)|(?:open|free|available) (?:rooms?|resorts?)|"
+                     r"(?:rooms?|resorts?)(?: (?:in|on) [\w-]+(?: [\w-]+)?)? (?:are |is )?(?:available|free|open)|"
+                     r"(?:anything|what's|what is) available|free every night)\b"),
     ("upgrade", r"\b(upgrades?|tiers?|silver|gold|status)\b"),
-    ("token_use", r"\b(use (?:my |resort )?tokens|redeem\w*|where can i use|accepts? (?:resort )?tokens)\b"),
+    ("token_use", r"\b(?:(?:use|spend|takes?|accepts?) (?:my |our )?(?:resort )?(?:tokens?|rt)|redeem\w*)\b"),
     ("policy", r"\b(refunds?|cancel(?:lation|ling|led)?|exchange\w*|transfers?|deposits?|expir\w*|fees?|rules?|polic(?:y|ies)|check[- ]in)\b"),
 )
 
