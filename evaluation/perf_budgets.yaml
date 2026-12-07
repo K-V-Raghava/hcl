@@ -1,0 +1,17 @@
+# Limits are inclusive; timing gates allow headroom for shared CI runners.
+gate:
+  # Oversized prompts increase cost; trim retrieved context before release.
+  max_prompt_tokens_per_call: 2000
+  # Slow local lookup, policy or refusal paths need investigation before release.
+  in_process_p95_ms: 300
+  # Slow analytics batches jeopardise the dashboard; investigate queries before release.
+  cold_analytics_ms: 30000
+  # Any HTTP error requires investigation before release.
+  http_errors: 0
+targets:
+  # Slow lookups hurt interactive use; inspect SQL and queueing.
+  http_lookup_p95_ms: 300
+  # Slow LLM answers hurt interactive use; inspect provider latency and prompt size.
+  http_llm_answer_p95_ms: 5000
+  # Slow warm dashboards hurt repeated visits; investigate cache reuse.
+  warm_dashboard_ms: 2000

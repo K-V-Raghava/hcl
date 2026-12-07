@@ -31,3 +31,14 @@ jobs:
       - run: pytest -q
       # Compare evaluation results with the release thresholds.
       - run: pytest evaluation/ -q
+      # Measure simulated HTTP load; only enforced performance budgets fail this step.
+      - run: python -m evaluation.benchmark --http --llm-latency-ms 300
+      # Preserve both evaluation reports even when an earlier step fails.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evaluation-reports
+          path: |
+            evaluation/perf_report.json
+            evaluation/report.json
+          if-no-files-found: warn

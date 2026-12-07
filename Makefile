@@ -6,7 +6,7 @@ UI_PORT ?= 8501
 
 .PHONY: help setup data api ui test gate regression docker-build up down logs smoke
 help:
-	@printf '%s\n' 'setup         Create the venv and install dependencies' 'data          Generate and index synthetic data' 'api           Start the API' 'ui            Start Streamlit' 'test          Run unit tests' 'gate          Run the release gate' 'regression    Demonstrate the gate blocking an old rule' 'docker-build  Build the demo image' 'up            Build and start both services' 'down          Stop the compose services' 'logs          Follow compose logs' 'smoke         Check the API endpoints'
+	@printf '%s\n' 'setup         Create the venv and install dependencies' 'data          Generate and index synthetic data' 'api           Start the API' 'ui            Start Streamlit' 'test          Run unit tests' 'gate          Run the release gate' 'perf          Measure in-process performance' 'perf-http     Measure simulated HTTP performance' 'regression    Demonstrate the gate blocking an old rule' 'docker-build  Build the demo image' 'up            Build and start both services' 'down          Stop the compose services' 'logs          Follow compose logs' 'smoke         Check the API endpoints'
 
 setup:
 	python3.12 -m venv .venv
@@ -28,11 +28,15 @@ test:
 gate:
 	MOCK_LLM=true $(PYTEST) evaluation/ -q
 
-# Exit 1 means pytest found failing tests; errors and interruptions remain failures.
+# Require the named stale-policy failure; wrong_intent exercises an unrelated failure.
 regression:
-	@MOCK_LLM=true GATE_REGRESSION=old_refund_rule $(PYTEST) evaluation/ -q; result=$$?; \
-	if [ $$result -eq 1 ]; then echo 'gate blocked the release as expected'; \
-	else echo "unexpected gate exit: $$result"; exit 1; fi
+	@bash -o pipefail -c 'output=$$(mktemp); \
+	MOCK_LLM=true GATE_REGRESSION=$${GATE_REGRESSION:-old_refund_rule} $(PYTEST) evaluation/ -q 2>&1 | tee "$$output"; \
+	result=$${PIPESTATUS[0]}; \
+	if [ "$$result" -eq 1 ] && grep -q "^FAILED .*test_safety" "$$output" \
+	  && grep -q "superseded_rule_served = .*above the release threshold" "$$output" \
+	  && ! grep -q "^ERROR " "$$output"; then echo "gate blocked the release as expected"; \
+	else echo "unexpected gate result"; exit 1; fi'
 
 docker-build:
 	docker build -t gri-resort .
@@ -51,3 +55,10 @@ smoke:
 	@test "$$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:$(API_PORT)/health)" = 200 && echo '/health: 200'
 	@test "$$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:$(API_PORT)/metrics)" = 200 && echo '/metrics: 200'
 	@test "$$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H 'X-Demo-Member: M-0001' -d '{"question":"What is my token balance?"}' http://localhost:$(API_PORT)/concierge/ask)" = 200 && echo '/concierge/ask: 200'
+
+.PHONY: perf perf-http
+perf:
+	MOCK_LLM=true $(PY) -m evaluation.benchmark
+
+perf-http:
+	MOCK_LLM=true $(PY) -m evaluation.benchmark --http --llm-latency-ms 300
