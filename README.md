@@ -36,6 +36,11 @@ Run `make ui` in a separate terminal for Streamlit. For the container path, run 
 
 For live answers, configure an OpenRouter-hosted model in `.env` with `MOCK_LLM=false`, `LLM_PROVIDER=openrouter`, `LLM_MODEL` and `LLM_API_KEY`. The optional settings include `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT`. Start the API with `make api`.
 
+## Metrics and diagrams
+
+- [GRI_Metrics.pdf](docs/GRI_Metrics.pdf): every measured result on 4 pages.
+- [GRI_Diagrams.pdf](docs/GRI_Diagrams.pdf): 9 end-to-end diagrams (system, concierge, token health, fraud, incentives, forecasting, pricing, testing, Azure target). Also rendered on GitHub in [DIAGRAMS.md](docs/DIAGRAMS.md) and as images in [docs/diagrams/](docs/diagrams/).
+
 ## Screenshots
 
 | | |
