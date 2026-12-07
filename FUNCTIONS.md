@@ -106,7 +106,9 @@ Reference for API routes, data pipelines, evaluation and frontend entry points.
 |---|---|---|
 | `loadDirectory()` / `renderRegion(region)` | Load the public resort directory from D1 and display collection counts and the properties in one region. | Portal landing page |
 | `entryFields()` / `signIn()` / `signOut()` | Show the selected role fields and reset transient session and conversation state on sign-out. | Portal entry form and account menu |
-| `showView(key, moveFocus)` | Sets role-based navigation and prevents an older asynchronous response from replacing the active view. | Role entry and navigation |
+| `showView(key, moveFocus, record)` | Sets role-based navigation, records a browser-history entry when the view changes, and prevents an older asynchronous response from replacing the active view. | Role entry and navigation |
+| `showWorkspace()` / `showLanding()` | Switch between the signed-in workspace and the public home page; a signed-in visitor on home keeps the session and sees "Your workspace". | Sign-in, sign-out, Back, Home, logo |
+| `recordPage(entry, push)` / `goHome()` / `goBack()` / `popstate` handler | History API navigation: each entry carries a depth, so Back returns to the previous view or to home when there is none; browser back/forward restore views. | Back button, Home breadcrumb, browser history (headless flow test: 14 steps, 0 errors) |
 | `api(path, options)` | Fetches same-origin JSON with a deadline, error mapping and per-endpoint client timing. | All API-driven views |
 | `concierge()` / `ask(question)` / `replyMarkup(reply)` | Submit a member question with its session ID and render answers, citations, tool facts and the request trace. | Concierge |
 | `tokens()` / `fraud()` / `anomalyReport(target)` | Render token analytics, daily evidence and the report-only anomaly comparison. | Token health and Fraud alerts |
