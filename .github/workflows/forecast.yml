@@ -17,10 +17,11 @@ jobs:
     timeout-minutes: 20
     env:
       MOCK_LLM: "true"
-      # Fresh runner-temporary paths: the job never touches a committed database or bundle.
-      DB_PATH: ${{ runner.temp }}/gri.db
-      GRI_FORECAST_ARTIFACTS: ${{ runner.temp }}/forecast
     steps:
+      # Fresh runner-temporary paths (the runner context only exists inside steps): no committed DB or bundle is touched.
+      - run: |
+          echo "DB_PATH=$RUNNER_TEMP/gri.db" >> "$GITHUB_ENV"
+          echo "GRI_FORECAST_ARTIFACTS=$RUNNER_TEMP/forecast" >> "$GITHUB_ENV"
       # Get the exact revision under test.
       - uses: actions/checkout@v4
       # Install the project's Python version and cache pip downloads.
