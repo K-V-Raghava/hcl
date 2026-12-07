@@ -1,14 +1,14 @@
 # D1 Occupancy & Revenue Forecasting: configuration.
 # Every value marked "assumption" is a design choice to validate with GRI, not a measured fact.
 
-as_of: "2026-12-01"          # frozen clock shared with D2/D3 (DESIGN.md section 6)
-history_start: "2023-01-01"  # first stay date simulated for synthetic GRI data
+# The snapshot date and database path come from app.config.settings.
+history_start: "2023-01-01"  # synthetic history anchor, preceded by a 30-day warm-up
 horizon_days: 90             # brief requirement: next 90 days
 horizon_bands: [[1, 30], [31, 60], [61, 90]]
 seed: 42
 
 synthetic:
-  n_resorts: 40
+  # Resort identities and count come from the generated D2 catalog.
   units_min: 40              # assumption: room units per resort
   units_max: 180
   growth_per_year: 0.03      # assumption: demand trend
@@ -24,12 +24,13 @@ synthetic:
 public:
   url: "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2020/2020-02-11/hotels.csv"
   path: "data/external/hotel_booking_demand.csv"
+  fallback_adr: 100            # fixed benchmark assumption in the source currency
   capacity_quantile: 0.99    # assumption: room count = 99th percentile of nightly occupied rooms
   adr_cap: 1000              # ADR above this is treated as an entry error
 
 model:
   origin_step_days: 7        # one training sample set per week of forecast origins
-  lgbm:                      # chosen by app/forecast/tune.py on a pre-backtest validation window
+  lgbm:                      # inherited settings from the upload; tune.py can evaluate them on the current simulator
     n_estimators: 300
     learning_rate: 0.03
     num_leaves: 15

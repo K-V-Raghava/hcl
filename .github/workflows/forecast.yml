@@ -1,0 +1,45 @@
+# Train a fast D1 forecast bundle on synthetic data and gate it; full training stays a release job.
+name: D1 forecast gate
+
+"on":
+  push:
+    branches: [main]
+    paths: ["app/forecast/**", "tests/forecast/**", "evaluation/test_forecast_gate.py",
+            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**"]
+  pull_request:
+    branches: [main]
+    paths: ["app/forecast/**", "tests/forecast/**", "evaluation/test_forecast_gate.py",
+            "evaluation/forecast_thresholds.yaml", "requirements-forecast.txt", "app/data/**"]
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MOCK_LLM: "true"
+      # Fresh runner-temporary paths: the job never touches a committed database or bundle.
+      DB_PATH: ${{ runner.temp }}/gri.db
+      GRI_FORECAST_ARTIFACTS: ${{ runner.temp }}/forecast
+    steps:
+      # Get the exact revision under test.
+      - uses: actions/checkout@v4
+      # Install the project's Python version and cache pip downloads.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      # Core pins plus the three pinned forecasting extras (kept out of the core job).
+      - run: pip install -r requirements-forecast.txt
+      # Build the synthetic catalog that D1 reads (read-only) for resort identities.
+      - run: python -m app.data.generate --db "$DB_PATH"
+      # Train and publish a fast bundle (10 resorts, no SARIMAX) offline.
+      - run: python -m app.forecast.pipeline --fast
+      # Unit tests, then the artifact gate against the bundle just published.
+      - run: pytest tests/forecast evaluation/test_forecast_gate.py -q
+      # Keep the bundle and its reports for review even when a step fails.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forecast-bundle
+          path: ${{ runner.temp }}/forecast
+          if-no-files-found: warn

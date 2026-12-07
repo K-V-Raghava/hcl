@@ -1,11 +1,13 @@
+"""Build deterministic synthetic booking fixtures for offline D1 tests."""
 import numpy as np
 import pandas as pd
 import pytest
 
 
 @pytest.fixture
-def toy_bookings():
-    """Two years of random bookings for one 30-room property (deterministic)."""
+def toy_bookings() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Create two years of synthetic booking history for one 30-room property.
+    A fixed seed gives feature and leakage tests repeatable arrivals and cancellations."""
     rng = np.random.default_rng(7)
     days = pd.date_range("2022-01-01", "2023-12-31")
     rows = []

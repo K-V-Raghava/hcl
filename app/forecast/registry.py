@@ -1,12 +1,4 @@
-"""File-based model registry (the D4 platform's model lifecycle, laptop edition).
-
-Each training run gets a version id built from the data fingerprint and timestamp. Metrics,
-parameters and the chosen method are stored with the model files. A candidate becomes the
-champion only if the release gate passes (beats the seasonal-naive baseline by the margin in
-evaluation/forecast_thresholds.yaml). If MLflow is installed and GRI_MLFLOW=1, the same
-metadata is also logged to MLflow, so the platform can swap in a managed registry later
-without changing this interface.
-"""
+"""Store fitted boosters, training metadata and the local gate decision in one bundle."""
 from __future__ import annotations
 
 import hashlib
@@ -16,23 +8,30 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pandas as pd
+
 log = logging.getLogger(__name__)
 
 
-def data_fingerprint(*frames) -> str:
+def data_fingerprint(*frames: pd.DataFrame) -> str:
+    """Hash every input row and column for model provenance.
+    Hashes stream through SHA-256 so an interior booking change alters the version."""
     h = hashlib.sha256()
     for f in frames:
-        h.update(str(len(f)).encode())
-        h.update(f.head(1000).to_csv(index=False).encode())
-        h.update(f.tail(1000).to_csv(index=False).encode())
+        h.update(json.dumps(f.columns.tolist()).encode())
+        h.update(pd.util.hash_pandas_object(f, index=False).to_numpy().tobytes())
     return h.hexdigest()[:12]
 
 
 def new_version(fingerprint: str) -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + fingerprint
+    """Build a run identifier from UTC and the input fingerprint.
+    Microseconds keep independent batch outputs in separate directories."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + "-" + fingerprint
 
 
 def save(artifacts: Path, version: str, models: dict, meta: dict, champion: bool) -> Path:
+    """Write boosters, metadata and a registry entry in the candidate directory.
+    The serving pointer changes only after all artifacts have been written."""
     d = artifacts / "models" / version
     d.mkdir(parents=True, exist_ok=True)
     for name, m in models.items():
@@ -51,11 +50,15 @@ def save(artifacts: Path, version: str, models: dict, meta: dict, champion: bool
 
 
 def champion(artifacts: Path) -> str | None:
+    """Read the accepted model version for a single artifact bundle.
+    An unapproved candidate has no champion."""
     p = artifacts / "registry.json"
     return json.loads(p.read_text()).get("champion") if p.exists() else None
 
 
 def _mlflow(version: str, meta: dict) -> None:
+    """Optionally mirror metadata into a separately configured MLflow experiment.
+    Offline runs use the local registry without importing MLflow."""
     if os.environ.get("GRI_MLFLOW") != "1":
         return
     try:

@@ -1,10 +1,5 @@
-"""On-the-books grids and the leakage-safe feature table.
-
-Core idea (standard in hotel revenue management): for every forecast *origin* o (end of day o)
-and every *stay date* d, count the rooms already booked for night d using only bookings created
-on or before o and not cancelled by o. Every feature for a (o, d) row is computed from data
-dated <= o, so the model cannot see the future. `tests/forecast/test_leakage.py` checks this.
-"""
+"""Build booking and calendar features as observed at the end of each forecast origin.
+Keep realized stay outcomes in separate training and scoring columns."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -20,7 +15,7 @@ LY = 364  # same weekday last year
 class PropertyGrid:
     property_id: str
     days: pd.DatetimeIndex         # common calendar (origins and stay dates)
-    units: np.ndarray              # capacity per stay date (0 on known closures)
+    closure_announced: np.ndarray  # earliest announcement index per stay date, or len(days)
     base_units: int
     otb: np.ndarray                # [origin, stay] rooms on the books
     otb_rev: np.ndarray            # [origin, stay] cash revenue on the books (USD)
@@ -29,8 +24,10 @@ class PropertyGrid:
     last_known: int                # index of the last day with complete data
 
 
-def _interval_grid(n: int, o0, o1, s0, s1, w) -> np.ndarray:
-    """Sum of rectangles [o0,o1) x [s0,s1) with weights w, via a 2-D difference array."""
+def _interval_grid(n: int, o0: np.ndarray, o1: np.ndarray, s0: np.ndarray, s1: np.ndarray,
+                   w: np.ndarray) -> np.ndarray:
+    """Sum the booking rectangles over origin and stay dates.
+    A two-dimensional difference array counts each stay without expanding its nights."""
     g = np.zeros((n + 1, n + 1), dtype=np.float64)
     o0, o1 = np.clip(o0, 0, n), np.clip(o1, 0, n)
     s0, s1 = np.clip(s0, 0, n), np.clip(s1, 0, n)
@@ -45,6 +42,8 @@ def _interval_grid(n: int, o0, o1, s0, s1, w) -> np.ndarray:
 
 def build_grid(bookings: pd.DataFrame, property_id: str, units: int, days: pd.DatetimeIndex,
                last_known: pd.Timestamp, closures: pd.DataFrame | None = None) -> PropertyGrid:
+    """Index booked rooms, cash and closure notices by day.
+    A future closure becomes visible only after its announcement."""
     b = bookings[bookings.property_id == property_id]
     n = len(days)
     d0 = days[0]
@@ -57,22 +56,20 @@ def build_grid(bookings: pd.DataFrame, property_id: str, units: int, days: pd.Da
     otb_rev = _interval_grid(n, created, cancel, s0, s1, b.adr.to_numpy())
     final = np.diagonal(otb).copy()
     final_rev = np.diagonal(otb_rev).copy()
-    cap = np.full(n, units, dtype=float)
+    closure_announced = np.full(n, n, dtype=int)
     if closures is not None and len(closures):
         for _, c in closures[closures.resort_id == property_id].iterrows():
             m = (days >= pd.Timestamp(c.start_date)) & (days <= pd.Timestamp(c.end_date))
-            cap[m] = 0
+            announced = (pd.Timestamp(c.announced_at) - d0).days
+            closure_announced[m] = np.minimum(closure_announced[m], announced)
     lk = int((last_known - d0).days)
-    return PropertyGrid(property_id, days, cap, units, otb.astype(np.float32),
+    return PropertyGrid(property_id, days, closure_announced, units, otb.astype(np.float32),
                         otb_rev.astype(np.float32), final, final_rev, lk)
 
 
-def _trailing_pickup(g: PropertyGrid, horizons: np.ndarray, window: int, by_dow: bool):
-    """Mean pickup (final - on-the-books h days before) over stay dates in (o-window, o].
-
-    Returns array [origin, h] (or [origin, h, dow]) of mean pickup in rooms, using only stay
-    dates <= o, i.e. information available at the origin.
-    """
+def _trailing_pickup(g: PropertyGrid, horizons: np.ndarray, window: int, by_dow: bool) -> np.ndarray:
+    """Average final rooms minus rooms booked in the trailing window of completed stays.
+    Return a lookup by origin and horizon, optionally split by weekday."""
     n = len(g.days)
     H = len(horizons)
     P = np.full((H, n), np.nan)
@@ -100,6 +97,8 @@ def _trailing_pickup(g: PropertyGrid, horizons: np.ndarray, window: int, by_dow:
 
 def calendar_frame(days: pd.DatetimeIndex, country: str, events: pd.DataFrame | None,
                    property_id: str) -> pd.DataFrame:
+    """Build known holidays, weekly seasonality and scheduled events.
+    The same calendar supplies both tree features and the SARIMAX benchmark."""
     years = range(days.year.min(), days.year.max() + 1)
     try:
         hcal = hol.country_holidays(country, years=years)
@@ -143,7 +142,8 @@ FEATURES_FULL = FEATURES_NO_OTB + FEATURES_OTB
 
 def feature_rows(g: PropertyGrid, cal: pd.DataFrame, origins: np.ndarray, horizon: int,
                  property_code: int, pickup_dow: np.ndarray, pickup_28: np.ndarray) -> pd.DataFrame:
-    """One row per (origin, h). `origins` are indices into g.days."""
+    """Build one feature row per origin and forecast horizon.
+    Indices into the grid separate observable history from future training labels."""
     hs = np.arange(1, horizon + 1)
     O = np.repeat(origins, horizon)
     H = np.tile(hs, len(origins))
@@ -159,7 +159,9 @@ def feature_rows(g: PropertyGrid, cal: pd.DataFrame, origins: np.ndarray, horizo
     final_revp = np.where(np.arange(n) <= g.last_known, g.final_rev, np.nan)
     cs = np.concatenate([[0], np.nancumsum(np.nan_to_num(finalp))])
 
-    def win_mean(end_idx, w=28):
+    def win_mean(end_idx: np.ndarray, w: int = 28) -> np.ndarray:
+        """Read trailing occupancy ending at each supplied day.
+        Prefix sums avoid recomputing the same 28-day windows."""
         lo = np.clip(end_idx - w + 1, 0, None)
         return (cs[end_idx + 1] - cs[lo]) / (end_idx + 1 - lo) / u
 
@@ -175,7 +177,7 @@ def feature_rows(g: PropertyGrid, cal: pd.DataFrame, origins: np.ndarray, horizo
     df = pd.DataFrame({
         "property_id": g.property_id, "origin": g.days[O], "stay_date": g.days[D], "h": H,
         **{col: c[col].to_numpy() for col in cal.columns},
-        "closed": (g.units[D] == 0).astype(int), "units": u,
+        "closed": (g.closure_announced[D] <= O).astype(int), "units": u,
         "otb_occ": otb_occ, "otb_rev_pu": g.otb_rev[O, D] / u,
         "ly_final_occ": ly_final, "ly_final_rev": np.where(valid_ly, final_revp[DLc] / u, np.nan),
         "ly_otb_occ": ly_otb, "pace": otb_occ - ly_otb, "ly_pickup": ly_final - ly_otb,
@@ -195,6 +197,8 @@ def build_features(bookings: pd.DataFrame, properties: pd.DataFrame, start: pd.T
                    first_origin: pd.Timestamp, closures: pd.DataFrame | None = None,
                    events: pd.DataFrame | None = None, extra_origins: list[pd.Timestamp] | None = None
                    ) -> tuple[pd.DataFrame, dict[str, PropertyGrid], dict[str, pd.DataFrame]]:
+    """Build the aligned model inputs for every requested property and origin.
+    Include exact evaluation dates alongside regularly spaced training dates."""
     days = pd.date_range(start, end, freq="D")
     grids: dict[str, PropertyGrid] = {}
     cals: dict[str, pd.DataFrame] = {}

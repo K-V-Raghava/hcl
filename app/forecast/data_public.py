@@ -1,16 +1,7 @@
-"""Track A: the public Hotel Booking Demand dataset (Antonio, Almeida & Nunes, 2019; CC BY 4.0).
-
-Real bookings for two Portuguese hotels, arrivals July 2015 to August 2017. We use it to:
-  * calibrate lead-time, length-of-stay and cancellation behaviour for the synthetic GRI data;
-  * measure forecasting accuracy on *real* demand, so accuracy claims are not an artefact of
-    our own simulator.
-
-Nothing from the file is committed to the repo; `fetch_public_data()` downloads it.
-"""
+"""Offline reader for the archived hotel benchmark and its synthetic test fixtures.
+The GRI training and serving paths use the synthetic resort catalog."""
 from __future__ import annotations
 
-import logging
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -19,34 +10,21 @@ import pandas as pd
 from .config import load_config, paths
 from .quality import QualityReport
 
-log = logging.getLogger(__name__)
-
 MONTHS = {m: i for i, m in enumerate(
     ["January", "February", "March", "April", "May", "June", "July", "August",
      "September", "October", "November", "December"], start=1)}
 
 
-def fetch_public_data(dest: Path | None = None) -> Path:
-    """Download the CSV if it is not present. Returns the local path."""
-    cfg = load_config()["public"]
-    dest = dest or paths().public_csv
-    if dest.exists() and dest.stat().st_size > 1_000_000:
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    log.info("downloading %s", cfg["url"])
-    urllib.request.urlretrieve(cfg["url"], dest)  # noqa: S310 - fixed, documented URL
-    return dest
-
-
 def load_raw(path: Path | None = None) -> pd.DataFrame:
-    return pd.read_csv(path or fetch_public_data())
+    """Read a local CSV for historical analysis.
+    Missing inputs raise FileNotFoundError without making a network request."""
+    return pd.read_csv(path or paths().public_csv)
 
 
-def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, QualityReport]:
-    """Turn raw rows into the standard booking frame used by every D1 step.
-
-    Returns (bookings, properties, report). Each rule records how many rows it touched.
-    """
+def clean(raw: pd.DataFrame, capacity_cutoff: pd.Timestamp = pd.Timestamp("2016-06-30")
+          ) -> tuple[pd.DataFrame, pd.DataFrame, QualityReport]:
+    """Normalize historical-format records and report input defects.
+    Estimate hotel capacity only from stays completed by the pre-training cutoff."""
     cfg = load_config()["public"]
     rep = QualityReport(dataset="hotel_booking_demand", rows_in=len(raw))
     df = raw.copy()
@@ -80,12 +58,10 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, QualityReport]
     df.loc[high, "adr"] = np.nan
     zero_adr = (df["adr"] == 0).sum()
     rep.add("zero_adr", int(zero_adr), "kept: complimentary or package stays bring no room revenue")
-    # Impute ADR with the median for the same hotel and arrival month.
-    key = [df["hotel"], df["check_in"].dt.to_period("M")]
-    med = df.groupby(key)["adr"].transform("median")
+    # A fixed fallback is observable before any booking in the sample.
     n_imp = int(df["adr"].isna().sum())
-    df["adr"] = df["adr"].fillna(med).fillna(df["adr"].median())
-    rep.add("adr_imputed", n_imp, "median ADR of same hotel and month")
+    df["adr"] = df["adr"].fillna(cfg["fallback_adr"])
+    rep.add("adr_imputed", n_imp, "fixed benchmark tariff in source currency")
 
     cancelled = df["is_canceled"] == 1
     df["status"] = np.where(cancelled, "cancelled", "stayed")
@@ -118,7 +94,11 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, QualityReport]
 
     # Capacity is not in the dataset: infer it from the busiest nights (assumption, labelled).
     props = []
-    for pid, g in bookings[bookings["status"] == "stayed"].groupby("property_id"):
+    checkout = bookings.check_in + pd.to_timedelta(bookings.nights, unit="D")
+    completed = bookings[(bookings.status == "stayed") & (checkout <= capacity_cutoff)]
+    if set(completed.property_id) != set(bookings.property_id):
+        raise ValueError("A hotel has no completed stays by the capacity calibration cutoff.")
+    for pid, g in completed.groupby("property_id"):
         occ = nightly_counts(g)
         units = int(np.ceil(occ.quantile(cfg["capacity_quantile"])))
         props.append({"property_id": pid,
@@ -140,7 +120,8 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, QualityReport]
 
 
 def nightly_counts(b: pd.DataFrame) -> pd.Series:
-    """Occupied rooms per night from stayed bookings (one room per booking)."""
+    """Count occupied rooms for each night in a set of completed stays.
+    A checkout-exclusive difference array accumulates one room per booking."""
     start = b["check_in"].min()
     end = (b["check_in"] + pd.to_timedelta(b["nights"], unit="D")).max()
     idx = pd.date_range(start, end, freq="D")

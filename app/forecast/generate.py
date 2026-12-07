@@ -1,21 +1,9 @@
-"""Track B: synthetic GRI booking history for 40 resorts, written into the shared gri.db.
-
-ALL DATA HERE IS SYNTHETIC. Behaviour is calibrated on the public Hotel Booking Demand data
-(see calibrate.py); seasonality, holidays, closures and defects are designed so that each
-forecasting driver named in the brief really exists in the data and has to be modelled.
-
-Tables written (additive; D2/D3 tables are never modified):
-  resort_inventory(resort_id, units, climate, base_adr_usd)
-  stay_bookings(booking_id, resort_id, member_id, segment, created_at, check_in, nights,
-                status, cancelled_at, adr_usd, rt_per_night)       -- raw, with defects
-  resort_closures(resort_id, start_date, end_date, reason, announced_at)
-  resort_events(resort_id, name, start_date, end_date)
-If a `resorts` table already exists (D2/D3 generator), its resort ids are reused.
-"""
+"""Generate synthetic booking history in memory for resorts in the D2 catalog.
+Return the raw rows, inventory, closures and events to the training batch."""
 from __future__ import annotations
 
 import logging
-import sqlite3
+import heapq
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -36,22 +24,18 @@ CLIMATES = {
     "city":     [0.75, 0.80, 0.95, 1.05, 1.10, 1.05, 1.00, 1.00, 1.10, 1.10, 0.90, 0.85],
 }
 
-# (region, country, climate, count, base ADR USD). Hawaii names match D2's policy docs.
-REGIONS = [
-    ("Hawaii", "US", "tropical", 3, 380), ("Caribbean", "BS", "tropical", 5, 320),
-    ("Florida", "US", "beach", 5, 230), ("California", "US", "beach", 4, 260),
-    ("Rocky Mountains", "US", "ski", 5, 290), ("Mexico", "MX", "tropical", 4, 210),
-    ("Mediterranean", "ES", "beach", 6, 200), ("Asia Pacific", "TH", "tropical", 4, 170),
-    ("US Northeast", "US", "city", 4, 240),
-]
-NAME_PARTS = ["Coral Cove", "Palm Bay", "Lava Point", "Sea Grape", "Blue Lagoon", "Conch Reef",
-              "Pelican Shore", "Mango Key", "Turtle Beach", "Sunset Dunes", "Gulf Breeze",
-              "Seashell Isle", "Marina Point", "Redwood Coast", "Golden Bluff", "Surf Rider",
-              "Big Sur Cliffs", "Aspen Ridge", "Powder Peak", "Silver Pine", "Elk Lodge",
-              "Summit Village", "Agave Bay", "Mayan Sands", "Cabo Arch", "Pacific Coral",
-              "Costa Azul", "Olive Grove", "Sierra Mar", "Cala Blanca", "Isla Bonita",
-              "Terra Sol", "Andaman Pearl", "Lotus Bay", "Bamboo Cove", "Orchid Point",
-              "Harbor Lights", "Beacon Hill", "Maple Square", "Hudson View"]
+# Simulation assumptions by D2 region. Country values come from the D2 catalog.
+REGION_ASSUMPTIONS = {
+    "Hawaii": ("tropical", 380), "California": ("beach", 260), "Florida": ("beach", 230),
+    "Colorado": ("ski", 290), "Mexico": ("tropical", 210), "Caribbean": ("tropical", 320),
+    "Europe": ("beach", 200), "Southeast Asia": ("tropical", 170),
+}
+COUNTRY_CODES = {
+    "US": "US", "Mexico": "MX", "Bahamas": "BS", "Jamaica": "JM", "Barbados": "BB",
+    "Dominican Republic": "DO", "Saint Lucia": "LC", "Portugal": "PT", "Spain": "ES",
+    "Italy": "IT", "Greece": "GR", "France": "FR", "Thailand": "TH", "Indonesia": "ID",
+    "Vietnam": "VN", "Malaysia": "MY", "Philippines": "PH",
+}
 SEG_LOS = {"owner": ([7, 3, 4, 5, 6, 14], [0.62, 0.08, 0.1, 0.08, 0.06, 0.06]),
            "token": ([2, 3, 4, 5], [0.3, 0.35, 0.2, 0.15]),
            "exchange": ([7, 4, 5], [0.75, 0.1, 0.15])}
@@ -69,10 +53,12 @@ class Resort:
     units: int
     base_adr: float
     domestic_us: bool
+    accepts_tokens: bool = True
 
 
 def _daily_shape(climate: str, days: pd.DatetimeIndex) -> np.ndarray:
-    """Smooth day-of-year curve through mid-month anchor points (circular interpolation)."""
+    """Interpolate monthly seasonal demand factors around the calendar year.
+    Circular anchors keep the December to January transition smooth."""
     m = np.array(CLIMATES[climate]) / np.mean(CLIMATES[climate])
     anchors = np.array([15 + 30.4 * i for i in range(12)])
     x = np.concatenate([anchors - 365, anchors, anchors + 365])
@@ -81,7 +67,8 @@ def _daily_shape(climate: str, days: pd.DatetimeIndex) -> np.ndarray:
 
 
 def holiday_uplift(r: Resort, days: pd.DatetimeIndex) -> np.ndarray:
-    """Demand multiplier for holidays and school breaks (known in advance -> model features)."""
+    """Compute holiday and school-break demand multipliers for a resort.
+    The simulator applies these calendar effects to demand and pricing."""
     up = np.ones(len(days))
     years = range(days.year.min(), days.year.max() + 1)
     us = hol.US(years=years)
@@ -101,7 +88,7 @@ def holiday_uplift(r: Resort, days: pd.DatetimeIndex) -> np.ndarray:
     spring = ((days.month == 3) & (days.day >= 8)) | ((days.month == 4) & (days.day <= 5))
     if r.region in ("Florida", "Mexico", "Caribbean"):
         up[spring] *= 1.15
-    if r.region == "Mediterranean":
+    if r.region == "Europe":
         for y in years:
             e = pd.Timestamp(hol.financial_holidays("NYSE", years=y).get_named("Good Friday")[0])
             win = (days >= e - pd.Timedelta(days=3)) & (days <= e + pd.Timedelta(days=4))
@@ -109,30 +96,25 @@ def holiday_uplift(r: Resort, days: pd.DatetimeIndex) -> np.ndarray:
     return up
 
 
-def build_resorts(rng: np.random.Generator, existing: pd.DataFrame | None) -> list[Resort]:
+def build_resorts(rng: np.random.Generator, catalog: pd.DataFrame) -> list[Resort]:
+    """Enrich each canonical catalog row with room count and cash-rate assumptions.
+    The resort ID, name, country and region stay attached to the same D2 row."""
     cfg = load_config()["synthetic"]
-    out: list[Resort] = []
-    i = 0
-    for region, country, climate, count, adr in REGIONS:
-        for _ in range(count):
-            units = int(rng.integers(cfg["units_min"], cfg["units_max"] + 1))
-            out.append(Resort(f"R-{i + 1:03d}", f"GRI {NAME_PARTS[i]}", region, country, climate,
-                              units, float(adr * rng.uniform(0.85, 1.15)), country == "US"))
-            i += 1
-    if existing is not None and len(existing):
-        # Reuse D2/D3 resort ids and regions so all modules share one resort list.
-        ex = existing.reset_index(drop=True)
-        for j, r in enumerate(out[: len(ex)]):
-            r.resort_id = str(ex.loc[j, "resort_id"])
-            if "name" in ex:
-                r.name = str(ex.loc[j, "name"])
-    return out
+    resorts = []
+    for row in catalog.itertuples(index=False):
+        climate, adr = REGION_ASSUMPTIONS[row.region]
+        country = COUNTRY_CODES[row.country]
+        units = int(rng.integers(cfg["units_min"], cfg["units_max"] + 1))
+        resorts.append(Resort(row.resort_id, row.name, row.region, country, climate, units,
+                              float(adr * rng.uniform(0.85, 1.15)), country == "US", bool(row.accepts_tokens)))
+    return resorts
 
 
 def _closures(resorts: list[Resort], rng: np.random.Generator, start: date) -> pd.DataFrame:
-    """Planned renovations (announced 120 days ahead) and unannounced storm closures."""
+    """Schedule renovation and storm closures with dated notices.
+    Demand and features learn about each closure on the same announcement date."""
     rows = []
-    reno = rng.choice(len(resorts), size=3, replace=False)
+    reno = rng.choice(len(resorts), size=min(3, len(resorts)), replace=False)
     for k, idx in enumerate(reno):
         s = date(2024 + k % 2, 5 + k, 4)
         rows.append((resorts[idx].resort_id, s, s + timedelta(days=24), "renovation",
@@ -145,7 +127,8 @@ def _closures(resorts: list[Resort], rng: np.random.Generator, start: date) -> p
 
 
 def _events(resorts: list[Resort], rng: np.random.Generator, years: range) -> pd.DataFrame:
-    """One annual local event per resort (a festival or tournament), on a fixed week."""
+    """Schedule one recurring festival for each synthetic resort.
+    The event is treated as known in advance on the demand calendar."""
     rows = []
     for r in resorts:
         doy = int(rng.integers(20, 340))
@@ -157,6 +140,8 @@ def _events(resorts: list[Resort], rng: np.random.Generator, years: range) -> pd
 
 def simulate_resort(r: Resort, cal: dict, rng: np.random.Generator, closures: pd.DataFrame,
                     events: pd.DataFrame, start: date, end_stay: date, clock: date) -> pd.DataFrame:
+    """Simulate booking creation, cancellation, inventory admission and cash prices.
+    Return only bookings and cancellation events visible before the snapshot date."""
     cfg = load_config()["synthetic"]
     days = pd.date_range(start - timedelta(days=30), end_stay, freq="D")
     n = len(days)
@@ -179,8 +164,8 @@ def simulate_resort(r: Resort, cal: dict, rng: np.random.Generator, closures: pd
     lam = np.clip(target_occ, 0.05, 2.5) * r.units / mean_los * 1.12
     arrivals = rng.poisson(lam)
 
-    seg_names = list(cfg["segment_mix"])
-    seg_p = np.array(list(cfg["segment_mix"].values()))
+    seg_names = [name for name in cfg["segment_mix"] if name != "token" or r.accepts_tokens]
+    seg_p = np.array([cfg["segment_mix"][name] for name in seg_names])
     check_in = np.repeat(days.to_numpy(), arrivals)
     m = len(check_in)
     seg = rng.choice(seg_names, size=m, p=seg_p / seg_p.sum())
@@ -211,10 +196,8 @@ def simulate_resort(r: Resort, cal: dict, rng: np.random.Generator, closures: pd
 
     # Closures: planned renovations cancel existing bookings at announcement and block new ones;
     # storms cancel bookings two days before the closure.
-    cap = np.full(n, r.units)
     for _, c in closures[closures.resort_id == r.resort_id].iterrows():
         cs, ce, ann = pd.Timestamp(c.start_date), pd.Timestamp(c.end_date), pd.Timestamp(c.announced_at)
-        cap[(days >= cs) & (days <= ce)] = 0
         overl = (df.check_in <= ce) & (df.check_in + pd.to_timedelta(df.nights, unit="D") > cs)
         block = overl & (df.created_at >= ann)
         df = df[~block]
@@ -222,22 +205,9 @@ def simulate_resort(r: Resort, cal: dict, rng: np.random.Generator, closures: pd
         hit = overl & df.cancelled_at.isna() | overl & (df.cancelled_at > ann)
         df.loc[hit, "cancelled_at"] = df.loc[hit, "created_at"].where(df.loc[hit, "created_at"] > ann, ann)
 
-    # Capacity: confirm bookings that will stay, in booking order; deny those that do not fit.
-    df = df.sort_values("created_at", kind="stable").reset_index(drop=True)
+    # A booking holds inventory until its cancellation is actually observed.
     day0 = days[0]
-    s_idx = (df.check_in - day0).dt.days.to_numpy()
-    occ = np.zeros(n + 60, dtype=int)
-    capx = np.concatenate([cap, np.full(60, r.units)])
-    keep = np.ones(len(df), dtype=bool)
-    stays = df.cancelled_at.isna().to_numpy()
-    nights = df.nights.to_numpy()
-    for i in np.flatnonzero(stays):
-        a, b = s_idx[i], s_idx[i] + nights[i]
-        if (occ[a:b] >= capx[a:b]).any():
-            keep[i] = False
-        else:
-            occ[a:b] += 1
-    df = df[keep]
+    df = admit_bookings(df, day0, n + 60, r.units)
 
     # What the system knows on the clock date: nothing created after it; cancels after it
     # have not happened yet.
@@ -255,14 +225,39 @@ def simulate_resort(r: Resort, cal: dict, rng: np.random.Generator, closures: pd
     early = np.where(df.lead.to_numpy() > 90, 0.92, 1.0)
     adr = r.base_adr * season ** 0.8 * wknd * infl * early * rng.lognormal(0, 0.08, len(df))
     df["adr_usd"] = np.where(df.segment == "cash", adr.round(2), 0.0)
-    df["rt_per_night"] = np.where(df.segment == "token",
-                                  (r.base_adr * 0.4 * season ** 0.5).round(-1).astype(int), 0)
     df["resort_id"] = r.resort_id
     return df
 
 
+def admit_bookings(bookings: pd.DataFrame, start: pd.Timestamp, days: int, units: int) -> pd.DataFrame:
+    """Accept bookings in creation order while capacity covers each requested night.
+    A pending cancellation releases its room on the cancellation day."""
+    ordered = bookings.sort_values("created_at", kind="stable").reset_index(drop=True)
+    occupied = np.zeros(days, dtype=int)
+    cancellations: list[tuple[int, int, int]] = []
+    keep = np.zeros(len(ordered), dtype=bool)
+    created = (ordered.created_at - start).dt.days.to_numpy()
+    arrivals = (ordered.check_in - start).dt.days.to_numpy()
+    cancelled = (ordered.cancelled_at - start).dt.days.to_numpy()
+    for i, (today, arrival, nights, cancel) in enumerate(zip(created, arrivals, ordered.nights, cancelled)):
+        while cancellations and cancellations[0][0] <= today:
+            _, first, end = heapq.heappop(cancellations)
+            occupied[first:end] -= 1
+        end = arrival + nights
+        if (occupied[arrival:end] >= units).any():
+            continue
+        keep[i] = True
+        if cancel == today:
+            continue
+        occupied[arrival:end] += 1
+        if pd.notna(cancel):
+            heapq.heappush(cancellations, (int(cancel), arrival, end))
+    return ordered.loc[keep]
+
+
 def inject_defects(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
-    """Realistic entry errors so the cleaning pipeline is exercised (and tested)."""
+    """Insert a seeded sample of duplicate, date and price defects.
+    The cleaning report records their effects on usable synthetic history."""
     d = load_config()["synthetic"]["defects"]
     df = df.copy()
     n = len(df)
@@ -280,16 +275,15 @@ def inject_defects(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     return pd.concat([df, dups], ignore_index=True)
 
 
-def generate(conn: sqlite3.Connection, cal: dict) -> dict:
+def generate(catalog: pd.DataFrame, cal: dict) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+    """Build deterministic synthetic frames for the supplied catalog.
+    Keep all simulator data in memory so training cannot modify the ledger."""
     cfg = load_config()
     rng = np.random.default_rng(cfg["seed"])
     clock = as_of()
     start = date.fromisoformat(cfg["history_start"])
     end_stay = clock + timedelta(days=420)
-    existing = None
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='resorts'").fetchone():
-        existing = pd.read_sql("SELECT * FROM resorts ORDER BY resort_id", conn)
-    resorts = build_resorts(rng, existing)
+    resorts = build_resorts(rng, catalog)
     closures = _closures(resorts, rng, start)
     events = _events(resorts, rng, range(start.year - 1, end_stay.year + 1))
     frames = []
@@ -305,25 +299,15 @@ def generate(conn: sqlite3.Connection, cal: dict) -> dict:
 
     inv = pd.DataFrame([{"resort_id": r.resort_id, "name": r.name, "region": r.region,
                          "country": r.country, "climate": r.climate, "units": r.units,
-                         "base_adr_usd": round(r.base_adr, 2)} for r in resorts])
+                         "base_adr_usd": round(r.base_adr, 2), "accepts_tokens": r.accepts_tokens} for r in resorts])
     cols = ["booking_id", "resort_id", "member_id", "segment", "created_at", "check_in", "nights",
-            "status", "cancelled_at", "adr_usd", "rt_per_night"]
+            "status", "cancelled_at", "adr_usd"]
     out = df[cols].copy()
     for c in ("created_at", "check_in", "cancelled_at"):
         out[c] = pd.to_datetime(out[c]).dt.strftime("%Y-%m-%d")
-    with conn:
-        for t in ("stay_bookings", "resort_inventory", "resort_closures", "resort_events"):
-            conn.execute(f"DROP TABLE IF EXISTS {t}")
-        inv.to_sql("resort_inventory", conn, index=False)
-        out.to_sql("stay_bookings", conn, index=False, chunksize=50_000)
-        for t, f in (("resort_closures", closures), ("resort_events", events)):
-            f.assign(**{c: f[c].astype(str) for c in f.columns if "date" in c or c == "announced_at"}
-                     ).to_sql(t, conn, index=False)
-        conn.execute("CREATE INDEX IF NOT EXISTS ix_sb_resort_checkin ON stay_bookings(resort_id, check_in)")
-        conn.execute("CREATE INDEX IF NOT EXISTS ix_sb_created ON stay_bookings(created_at)")
     summary = {"resorts": len(resorts), "bookings": int(len(out)),
                "stay_range": [str(out.check_in.min()), str(out.check_in.max())],
                "as_of": str(clock), "segments": out.segment.value_counts().to_dict(),
                "status": out.status.value_counts().to_dict(), "closures": len(closures)}
     log.info("synthetic data: %s", summary)
-    return summary
+    return out, inv, closures, events, summary

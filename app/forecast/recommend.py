@@ -1,10 +1,4 @@
-"""Turn forecasts into decisions. Plain rules with stated thresholds, so every recommendation can
-be traced to a number and a config value (no LLM here, same principle as D3).
-
-A forecast only creates value when someone acts on it, so each rule names the decision, the
-owner and the evidence. Thresholds live in forecast_config.yaml and are assumptions to agree
-with GRI revenue management.
-"""
+"""Translate resort-day forecasts into weekly pricing, inventory, staffing and risk proposals."""
 from __future__ import annotations
 
 import math
@@ -16,7 +10,8 @@ from .config import load_config
 
 
 def weekly_view(fc: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate a daily forecast to resort-weeks (weeks start on Monday)."""
+    """Aggregate daily forecast and booking pace by resort and Monday-starting week.
+    Staffing uses the number of forecast days actually present in a partial week."""
     f = fc.copy()
     f["week_start"] = (f["stay_date"] - pd.to_timedelta(f["stay_date"].dt.dayofweek, unit="D")).dt.normalize()
     f["rooms_p50"] = f["occ_p50"] * f["units"]
@@ -29,11 +24,14 @@ def weekly_view(fc: pd.DataFrame) -> pd.DataFrame:
                  revenue_p50=("cash_revenue_usd_p50", "sum")).reset_index()
 
 
-def recommend(fc: pd.DataFrame) -> pd.DataFrame:
+def recommend(fc: pd.DataFrame, token_resorts: set[str] | None = None) -> pd.DataFrame:
+    """Return weekly proposals based on occupancy, booking pace and uncertainty.
+    Mention token channels only for resorts authorized by the D2 catalog."""
     cfg = load_config()["recommendations"]
     w = weekly_view(fc)
     out = []
     for r in w.itertuples():
+        channels = "exchange and token channels" if token_resorts and r.property_id in token_resorts else "exchange channels"
         pace = r.otb_occ - r.ly_otb_occ if not math.isnan(r.ly_otb_occ) else float("nan")
         width = r.occ_p90 - r.occ_p10
         ev = (f"forecast {r.occ_p50:.0%} (range {r.occ_p10:.0%}-{r.occ_p90:.0%}), on the books "
@@ -50,11 +48,11 @@ def recommend(fc: pd.DataFrame) -> pd.DataFrame:
                         "evidence": ev})
         elif r.occ_p50 <= cfg["low_occupancy"] and (not math.isnan(pace) and pace <= cfg["pace_down"]):
             out.append({**base, "category": "inventory", "priority": "high", "owner": "Revenue manager",
-                        "action": "Launch a targeted promotion and open rooms to exchange partners and token redemption",
+                        "action": f"Launch a targeted promotion and open rooms to {channels}",
                         "evidence": ev})
         elif r.occ_p50 <= cfg["low_occupancy"]:
             out.append({**base, "category": "inventory", "priority": "medium", "owner": "Inventory team",
-                        "action": "Release surplus rooms to exchange and token-redemption channels",
+                        "action": f"Release surplus rooms to {channels}",
                         "evidence": ev})
         att = int(math.ceil(r.max_rooms_day / cfg["rooms_per_attendant"]))
         avg_att = r.rooms_p50 / r.days / cfg["rooms_per_attendant"]
@@ -76,7 +74,8 @@ def recommend(fc: pd.DataFrame) -> pd.DataFrame:
 
 
 def resort_summary(fc: pd.DataFrame, props: pd.DataFrame) -> pd.DataFrame:
-    """Next 30/60/90-day outlook per resort vs the same weeks last year."""
+    """Summarize occupancy and cash revenue for each resort and horizon band.
+    The dashboard uses these rows for its portfolio view and resort selector."""
     rows = []
     for pid, g in fc.groupby("property_id"):
         p = props.set_index("property_id").loc[pid]

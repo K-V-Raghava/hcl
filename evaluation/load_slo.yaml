@@ -1,0 +1,10 @@
+# Inclusive targets for load ramps. Error rate includes HTTP and transport failures.
+mock:
+  error_rate_max: 0
+  code_p95_ms_max: 5        # Server trace total minus time in the model stage.
+  latency_p95_ms_max: 100   # Client time includes HTTP transport and server queueing.
+  latency_p99_ms_max: 250
+live:
+  error_rate_max: 0
+  code_p95_ms_max: 5
+  latency_p95_ms_max: 5000   # Matches targets.http_llm_answer_p95_ms in perf_budgets.yaml.

@@ -1,5 +1,4 @@
-"""D1 API contracts (Pydantic v2). Kept in the forecast package so D2/D3 schemas stay untouched;
-merge into app/schemas.py when the squad freezes contracts."""
+"""Define the occupancy, cash revenue and recommendation contracts for the D1 router."""
 from __future__ import annotations
 
 from datetime import date
@@ -12,10 +11,12 @@ class ForecastPoint(BaseModel):
     stay_date: date
     h: int = Field(ge=1, le=90, description="days ahead of the forecast origin")
     occ_p10: float = Field(ge=0, le=1)
-    occ_p50: float = Field(ge=0, le=1)
+    occ_p50: float = Field(ge=0, le=1, description="central occupancy point estimate")
     occ_p90: float = Field(ge=0, le=1)
     rooms_p50: float
-    cash_revenue_usd_p50: float = Field(ge=0)
+    cash_revenue_usd_p50: float = Field(ge=0, description="central cash-revenue point estimate in USD")
+    cash_revenue_usd_p10: float | None = Field(default=None, ge=0)
+    cash_revenue_usd_p90: float | None = Field(default=None, ge=0)
     otb_occ: float = Field(description="share of rooms already booked at the origin")
     ly_occ: float | None = Field(None, description="actual occupancy same weekday last year")
 

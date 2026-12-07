@@ -4,15 +4,13 @@
 
 synthetic:
   min_improvement_vs_naive: 0.15   # champion WAPE (all horizons) at least 15% below seasonal naive
-public:
-  min_improvement_vs_naive: 0.20   # on real hotel data
 
 fast:                              # CI smoke run (10 resorts, 4 origins, small model)
   min_improvement_vs_naive: 0.10
 
 interval:
   nominal: 0.80
-  min_coverage: 0.65               # out-of-sample coverage of the 80% interval, any band
+  min_coverage: 0.65               # out-of-sample coverage of the 80% interval, all three occupancy bands
   max_coverage: 0.95
 
 validity:

@@ -1,19 +1,9 @@
-"""Rolling-origin backtest: the honest way to compare forecasting approaches.
-
-For each test origin T (end of day T):
-  * training rows are (origin, stay date) pairs with origin < stay date <= T, so every target
-    was already observed at T, and every feature was built from data dated <= its own origin;
-  * the test rows are the 90 stay dates after T, forecast from information at T only.
-This mimics running the model every four weeks in production. A random train/test split would
-leak future demand into training and overstate accuracy.
-"""
+"""Fit each rolling-origin model on completed stays and evaluate future stays.
+Separate selection and scoring origins by a full forecast horizon."""
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import time
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -26,36 +16,32 @@ log = logging.getLogger(__name__)
 
 OCC_MODELS = ["seasonal_naive", "pickup", "sarimax", "lgbm_no_otb", "lgbm_full", "lgbm_residual",
               "ensemble"]
-CACHE_VERSION = 2  # bump when model outputs change
 REV_MODELS = ["rev_seasonal_naive", "rev_lgbm_full"]
 
 
 def backtest_origins(last_known: pd.Timestamp, horizon: int, n: int, step: int) -> list[pd.Timestamp]:
+    """Build selection dates followed by holdout dates with fully observed outcomes.
+    Leave enough time between halves for the last selection stay to complete."""
+    if n < 2 or horizon < 1 or step < 1:
+        raise ValueError("Backtesting requires two origins and positive horizon and step.")
     last = last_known - pd.Timedelta(days=horizon)
-    return [last - pd.Timedelta(days=step * k) for k in range(n)][::-1]
+    origins = [last - pd.Timedelta(days=step * k) for k in reversed(range(n))]
+    gap = pd.Timedelta(days=max(0, horizon - step))
+    return [origin - gap if i < n // 2 else origin for i, origin in enumerate(origins)]
 
 
 def run(feats: pd.DataFrame, grids: dict[str, PropertyGrid], cals: dict[str, pd.DataFrame],
         origins: list[pd.Timestamp], horizon: int, use_sarimax: bool = True,
-        lgbm_params: dict | None = None, cache_dir: Path | None = None,
-        cache_tag: str = "") -> pd.DataFrame:
-    """Backtest every origin. With `cache_dir`, each origin's predictions are saved, so an
-    interrupted run resumes where it stopped (the cache key includes settings and data size)."""
+        lgbm_params: dict | None = None) -> pd.DataFrame:
+    """Predict one future horizon per origin using only outcomes available at that origin.
+    Recompute each fold from its inputs so revised bookings cannot reuse stale predictions."""
     preds = []
-    key = hashlib.sha256(json.dumps([CACHE_VERSION, cache_tag, len(feats), use_sarimax, lgbm_params or {}],
-                                    sort_keys=True, default=str).encode()).hexdigest()[:10]
     for T in origins:
         t0 = time.time()
-        cp = cache_dir / f"bt_{key}_{T.date()}.pkl" if cache_dir else None
-        if cp is not None and cp.exists():
-            preds.append(pd.read_pickle(cp))
-            log.info("origin %s: loaded from cache", T.date())
-            continue
         train = feats[(feats.origin < T) & (feats.stay_date <= T) & feats.y_occ.notna()]
         test = feats[(feats.origin == T) & (feats.h <= horizon)].copy()
         if test.empty:
-            log.warning("no test rows at %s", T)
-            continue
+            raise ValueError(f"No forecast rows at required origin {T.date()}")
         test["seasonal_naive"] = M.postprocess(M.seasonal_naive(test), test)
         test["pickup"] = M.postprocess(M.pickup(test), test)
         m_full = M.fit_lgbm(train, FEATURES_FULL, "y_occ", lgbm_params)
@@ -74,7 +60,7 @@ def run(feats: pd.DataFrame, grids: dict[str, PropertyGrid], cals: dict[str, pd.
                 f = M.sarimax_forecast(g, cals[pid], o_idx, horizon)
                 idx = g_rows["h"].to_numpy() - 1
                 sar.append(pd.Series(f[idx], index=g_rows.index))
-            s = pd.concat(sar)
+            s = pd.concat(sar).reindex(test.index)
             test["sarimax"] = M.postprocess(s.fillna(test["seasonal_naive"]).to_numpy(), test)
         else:
             test["sarimax"] = np.nan
@@ -82,18 +68,17 @@ def run(feats: pd.DataFrame, grids: dict[str, PropertyGrid], cals: dict[str, pd.
         test["rev_lgbm_full"] = np.clip(r_full.predict(test[FEATURES_FULL]), 0, None)
         test["rev_seasonal_naive"] = test["ly_final_rev"].fillna(0).to_numpy()
         test.loc[test.closed == 1, ["rev_lgbm_full", "rev_seasonal_naive"]] = 0.0
-        if cp is not None:
-            cp.parent.mkdir(parents=True, exist_ok=True)
-            test.to_pickle(cp)
         preds.append(test)
         log.info("origin %s: train %d rows, test %d rows, %.1fs", T.date(), len(train), len(test),
                  time.time() - t0)
-    keep = ["property_id", "origin", "stay_date", "h", "units", "y_occ", "y_rev", "otb_occ",
+    keep = ["property_id", "origin", "stay_date", "h", "units", "closed", "y_occ", "y_rev", "otb_occ",
             *OCC_MODELS, *REV_MODELS]
     return pd.concat(preds, ignore_index=True)[keep]
 
 
 def summarize(pred: pd.DataFrame, bands: list[list[int]]) -> dict:
+    """Score each available model in room nights or cash revenue.
+    Return horizon bands and a size-weighted total for the chosen set of origins."""
     occ_models = [m for m in OCC_MODELS if pred[m].notna().all()]
     occ = score(pred, occ_models, bands, "y_occ")
     rv = pred.drop(columns=["seasonal_naive", "lgbm_full"]).rename(
@@ -106,23 +91,24 @@ def summarize(pred: pd.DataFrame, bands: list[list[int]]) -> dict:
 def residual_intervals(pred: pd.DataFrame, model: str, bands: list[list[int]],
                        q: tuple[float, float], target: str = "y_occ",
                        clip: tuple[float, float] = (0.0, 1.0)) -> tuple[dict, dict]:
-    """Empirical (split-conformal style) intervals from backtest residuals, by horizon band.
-
-    Quantiles are learned on the first half of origins and coverage is checked on the second
-    half, so the reported coverage is out-of-sample. Production uses all origins.
-    """
+    """Calibrate on earlier residuals and measure coverage on later forecast origins.
+    Refit the production ranges on all completed backtest residuals after scoring."""
     p = pred.assign(band=band_of(pred["h"], bands), res=pred[target] - pred[model])
     origins = sorted(p.origin.unique())
     first = p[p.origin.isin(origins[: len(origins) // 2])]
     second = p[p.origin.isin(origins[len(origins) // 2:])]
+    if first.empty or second.empty or first.stay_date.max() > second.origin.min():
+        raise ValueError("Calibration outcomes must be observed by the first holdout origin.")
     calib, coverage = {}, {}
     for band, g in first.groupby("band"):
         lo, hi = np.quantile(g.res, q)
+        lo, hi = min(lo, 0.0), max(hi, 0.0)
         s = second[second.band == band]
         f = s[model]
-        inside = (s[target] >= np.clip(f + lo, *clip)) & (s[target] <= np.clip(f + hi, *clip))
-        coverage[band] = round(float(inside.mean()), 3)
+        lower = np.where(s.closed == 1, 0, np.clip(f + lo, *clip))
+        upper = np.where(s.closed == 1, 0, np.clip(f + hi, *clip))
+        coverage[band] = float(s[target].between(lower, upper).mean())
     for band, g in p.groupby("band"):
         lo, hi = np.quantile(g.res, q)
-        calib[band] = [round(float(lo), 4), round(float(hi), 4)]
+        calib[band] = [round(min(float(lo), 0.0), 4), round(max(float(hi), 0.0), 4)]
     return calib, coverage

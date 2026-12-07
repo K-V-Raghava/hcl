@@ -1,9 +1,5 @@
-"""Learn booking behaviour from the real public data, for the synthetic generator.
-
-We copy *distributions*, never rows: lead times, stay lengths, cancellation probability by lead
-time, and the day-of-week shape. If the public file is missing, documented defaults are used
-(values measured from the same file on 2026-12-07).
-"""
+"""Define simulator assumptions and helpers for historical calibration experiments.
+The synthetic pipeline uses the fixed distributions below."""
 from __future__ import annotations
 
 import json
@@ -30,7 +26,8 @@ DEFAULTS = {
 
 
 def calibrate(bookings: pd.DataFrame, property_id: str = "PUB-RESORT") -> dict:
-    """Measure the distributions on one public property's cleaned bookings."""
+    """Estimate lead times, stay lengths and cancel rates for one historical-format property.
+    These distributions can be compared with the fixed simulator assumptions."""
     b = bookings[(bookings.property_id == property_id) & (bookings.segment == "cash")]
     lead = b["lead_time"].to_numpy()
     q = np.quantile(lead, np.linspace(0, 1, 21)).round(0).astype(int).tolist()
@@ -51,6 +48,8 @@ def calibrate(bookings: pd.DataFrame, property_id: str = "PUB-RESORT") -> dict:
 
 
 def load_or_default(path: Path) -> dict:
+    """Read a calibration summary when available.
+    A missing local file uses the frozen simulator assumptions."""
     if path.exists():
         return json.loads(path.read_text())
     log.warning("calibration file missing; using documented defaults")
@@ -58,7 +57,8 @@ def load_or_default(path: Path) -> dict:
 
 
 def sample_lead(rng: np.random.Generator, quantiles: list[int], n: int) -> np.ndarray:
-    """Inverse-CDF sampling from the measured quantiles (piecewise linear)."""
+    """Draw synthetic lead times by interpolating the supplied quantiles.
+    The caller owns the seeded random generator for reproducibility."""
     u = rng.random(n)
     grid = np.linspace(0, 1, len(quantiles))
     return np.interp(u, grid, quantiles).round().astype(int)
