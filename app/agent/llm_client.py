@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -14,6 +15,7 @@ from app.config import settings
 
 log = logging.getLogger(__name__)
 _call_count = 0  # running total, reported in logs and /metrics
+_count_lock = threading.Lock()  # answers run on worker threads, so the += must not race
 
 
 class LLMError(Exception):
@@ -38,30 +40,33 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
-def complete_json(system: str, user: str, schema: type[BaseModel], mock: Callable[[], dict]) -> LLMResult:
+def complete_json(system: str, user: str, schema: type[BaseModel], mock: Callable[[], dict],
+                  model: str | None = None) -> LLMResult:
     """Ask the LLM for JSON matching `schema` and return it validated, with usage.
-    `mock` builds the reply used when MOCK_LLM=true, e.g. complete_json(sys, q, Label, lambda: {"intent": "policy"})."""
+    `mock` builds the reply used when MOCK_LLM=true; `model` overrides LLM_MODEL (e.g. the label model)."""
     global _call_count
     start = time.perf_counter()
     if settings.mock_llm:
         raw = mock()
         model, tokens_in, tokens_out = "mock", estimate_tokens(system + user), estimate_tokens(json.dumps(raw))
     else:
-        raw, model, tokens_in, tokens_out = _call_provider(system, user)
+        raw, model, tokens_in, tokens_out = _call_provider(system, user, model or settings.llm_model)
     try:
         data = schema.model_validate(raw)
     except ValidationError as exc:
         raise LLMError(f"LLM output failed {schema.__name__} validation: {exc.error_count()} errors") from exc
-    _call_count += 1
+    with _count_lock:
+        _call_count += 1
+        total = _call_count
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
     log.info(
         "llm_call model=%s mock=%s latency_ms=%.1f tokens_in=%d tokens_out=%d total_calls=%d",
-        model, settings.mock_llm, latency_ms, tokens_in, tokens_out, _call_count,
+        model, settings.mock_llm, latency_ms, tokens_in, tokens_out, total,
     )
     return LLMResult(data, model, settings.mock_llm, tokens_in, tokens_out, latency_ms)
 
 
-def _call_provider(system: str, user: str) -> tuple[dict, str, int, int]:
+def _call_provider(system: str, user: str, model: str) -> tuple[dict, str, int, int]:
     """Call the configured provider and return (json, model, tokens_in, tokens_out).
     Not wired yet because the squad has no key; adding OpenAI or Anthropic is a small change here only."""
     raise LLMError("No LLM provider configured yet: set MOCK_LLM=true or add LLM_PROVIDER and LLM_API_KEY to .env")

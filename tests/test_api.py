@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import closing
@@ -97,6 +98,26 @@ def test_balance_is_header_scoped_and_uses_no_llm(client: TestClient) -> None:
     lookup, = reply.tools
     assert lookup.name == "get_balance"
     assert lookup.args["member_id"] == "M-0001"
+
+
+def test_concierge_runs_off_the_event_loop(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The concierge must run on a worker thread, where no event loop is running.
+    A blocking LLM call on the loop would stall every other request (load test: lookups 5 ms -> 1.2 s)."""
+    real_answer = api.answer
+    seen: list[bool] = []
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen.append(True)  # running inside the event loop: wrong
+        except RuntimeError:
+            seen.append(False)  # worker thread: right
+        return real_answer(*args, **kwargs)
+
+    monkeypatch.setattr(api, "answer", spy)
+    response = client.post("/concierge/ask", headers=_MEMBER, json={"question": "What's my balance?"})
+    assert response.status_code == 200
+    assert seen == [False]
 
 
 @pytest.mark.parametrize("headers", [{}, {"X-Demo-Member": "M-1"}], ids=["missing", "malformed"])

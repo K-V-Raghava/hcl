@@ -11,6 +11,7 @@ from typing import Annotated, TypeVar, cast
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError, StarletteHTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BeforeValidator
@@ -146,16 +147,24 @@ def _cached(
     return cast(_Result, _analytics_cache[key])
 
 
+def _answer_in_worker(question: str, member_id: str) -> AskResponse | None:
+    """Run the concierge on a worker thread with its own read-only connection; None if the member is unknown.
+    SQLite and the LLM call block, so this keeps the event loop free: one slow answer never stalls other users."""
+    with closing(connect(settings.db_path, readonly=True)) as conn:  # SQLite connections stay on one thread
+        if conn.execute("SELECT 1 FROM members WHERE member_id = ?", (member_id,)).fetchone() is None:
+            return None
+        return answer(conn, question, member_id)
+
+
 @app.post("/concierge/ask")
 async def ask(
-    request: Request, body: AskRequest, member_id: Annotated[str, Depends(_demo_member)], conn: _DB
+    request: Request, body: AskRequest, member_id: Annotated[str, Depends(_demo_member)]
 ) -> AskResponse:
     """Answer a question for the member identified by the demo header.
-    Check the member exists before calling the concierge workflow."""
-    member = conn.execute("SELECT 1 FROM members WHERE member_id = ?", (member_id,)).fetchone()
-    if member is None:
+    The work runs in FastAPI's threadpool (40 threads by default); a 404 means the member doesn't exist."""
+    reply = await run_in_threadpool(_answer_in_worker, body.question, member_id)
+    if reply is None:
         raise HTTPException(404, "Demo member was not found.")
-    reply = answer(conn, body.question, member_id)
     request.state.request_id = reply.trace.request_id
     return reply
 

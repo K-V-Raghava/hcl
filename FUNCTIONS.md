@@ -7,12 +7,12 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `Settings` / `settings` | app/config.py | All settings from .env with defaults (paths, clock 2026-12-01, mock flag, prices, thresholds) | test_frozen_clock |
 | `connect(path=None, readonly=False)` | app/db.py | Opens SQLite with dict-like rows; read-only mode blocks every write | test_readonly_connection_blocks_writes |
 | `init_db(conn)` | app/db.py | Creates all tables, FTS5 index and indexes from schema.sql (idempotent) | test_init_db_creates_all_tables_and_is_idempotent |
-| `complete_json(system, user, schema, mock)` | app/agent/llm_client.py | The only LLM entry point: returns schema-validated JSON plus tokens and latency; mock mode returns the caller's labelled mock | test_llm_mock_returns_validated_reply, test_llm_invalid_output_raises |
+| `complete_json(system, user, schema, mock, model=None)` | app/agent/llm_client.py | The only LLM entry point: returns schema-validated JSON plus tokens and latency; mock mode returns the caller's labelled mock; `model` overrides LLM_MODEL (label calls use LLM_LABEL_MODEL) | test_llm_mock_returns_validated_reply, test_llm_invalid_output_raises |
 | `estimate_tokens(text)` | app/agent/llm_client.py | ~4 characters per token, used only in mock mode | (via complete_json tests) |
 | `call_count()` | app/agent/llm_client.py | Running total of LLM calls for /metrics | test_llm_mock_returns_validated_reply |
 | `Tracer.stage(name)` / `add_llm()` / `finish(status)` | app/observability.py | Times each stage, counts LLM tokens, returns a `Trace` and records it | test_tracer_records_stages_and_metrics |
 | `estimate_cost(tokens_in, tokens_out)` | app/observability.py | Tokens x configured prices; None while prices are unset | test_estimate_cost_uses_configured_prices |
-| `METRICS.summary()` | app/observability.py | p50/p95 latency overall and per stage, status counts, tokens, cost, peak memory, DB size | test_tracer_records_stages_and_metrics |
+| `METRICS.summary()` / `METRICS.incr(name)` | app/observability.py | p50/p95 latency overall and per stage, status counts, tokens, cost, peak memory, DB size, named counters (e.g. `cache_hit:policy`); thread-safe (one lock) | test_tracer_records_stages_and_metrics |
 
 ## Data (app/data/generate.py, WP1)
 | Function | What it does | Tested by |
@@ -59,7 +59,8 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `POST /concierge/ask` | app/main.py | Identity from `X-Demo-Member` only; 401/404/400 in one error shape | tests/test_api.py (20) |
 | `GET /tokens/kpis` · `/forecast` · `/alerts?date=&limit=` · `/segments` · `/summary` | app/main.py | D3 results, cached per as_of in process | tests/test_api.py |
 | `GET /metrics` · `GET /health` | app/main.py | Rolling p50/p95, statuses, LLM calls, tokens, cost, memory; health + mock flag | tests/test_api.py |
-| `get_conn()` | app/main.py | One read-only connection per request (tests override it) | tests/test_api.py |
+| `get_conn()` | app/main.py | One read-only connection per analytics request (tests override it) |
+| `_answer_in_worker(question, member_id)` | app/main.py | Runs the concierge on a threadpool worker with its own read-only connection, so a slow LLM call never blocks the event loop (load test: lookups 1.2 s -> 5 ms with a simulated 300 ms LLM) | test_concierge_runs_off_the_event_loop | tests/test_api.py |
 | `main()` | frontend/app.py | Streamlit tabs: Concierge, Token health, Fraud alerts, Ops (pure HTTP client) | AST + AppTest smoke |
 
 ## Release gate (evaluation/test_gate.py)

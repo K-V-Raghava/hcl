@@ -7,6 +7,7 @@ import logging
 import math
 import resource
 import sys
+import threading
 import time
 import uuid
 from collections import Counter, deque
@@ -88,14 +89,27 @@ class Metrics:
 
     def __init__(self, window: int = 1000) -> None:
         self.traces: deque[tuple[Trace, str]] = deque(maxlen=window)
+        self.counters: Counter[str] = Counter()  # e.g. "llm_error:timeout", "claim_stripped:off_topic", "cache_hit:policy"
+        self._lock = threading.Lock()  # requests run on worker threads while /metrics reads on the event loop
+
+    def incr(self, name: str, amount: int = 1) -> None:
+        """Count a named event since start; shown under "counters" in /metrics.
+        e.g. METRICS.incr("llm_retry") after a provider timeout."""
+        with self._lock:
+            self.counters[name] += amount
 
     def record(self, trace: Trace, status: str) -> None:
-        self.traces.append((trace, status))
+        """Add one finished request to the rolling window (the oldest drops off at 1,000).
+        Called by Tracer.finish(), possibly from several worker threads at once."""
+        with self._lock:
+            self.traces.append((trace, status))
 
     def summary(self) -> dict:
         """Aggregate latency (p50/p95 overall and per stage), status counts, tokens, cost and memory.
         Served at /metrics; e.g. {"requests": 12, "latency_ms": {"p50": 40.1, "p95": 61.0}, ...}."""
-        traces = [t for t, _ in self.traces]
+        with self._lock:  # copy first so a request finishing mid-summary can't change the window
+            window, counters = list(self.traces), dict(self.counters)
+        traces = [t for t, _ in window]
         stages: dict[str, list[float]] = {}
         for t in traces:
             for name, ms in t.stage_ms.items():
@@ -105,7 +119,7 @@ class Metrics:
         peak_mb = peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024  # bytes on macOS, KB on Linux
         return {
             "requests": len(traces),
-            "by_status": dict(Counter(s for _, s in self.traces)),
+            "by_status": dict(Counter(s for _, s in window)),
             "latency_ms": {"p50": _percentile([t.total_ms for t in traces], 0.5),
                            "p95": _percentile([t.total_ms for t in traces], 0.95)},
             "stage_p95_ms": {name: _percentile(v, 0.95) for name, v in stages.items()},
@@ -115,6 +129,7 @@ class Metrics:
             "est_cost_usd": round(sum(costs), 6) if costs else None,
             "peak_memory_mb": round(peak_mb, 1),
             "db_size_mb": round(settings.db_path.stat().st_size / 1e6, 2) if settings.db_path.exists() else None,
+            "counters": counters,
         }
 
 

@@ -3,7 +3,7 @@ Every module imports `settings` from here, so paths, the clock and thresholds li
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -41,9 +41,12 @@ class Settings:
     db_path: Path = _path("DB_PATH", Path("data/gri.db"))
     docs_dir: Path = _path("DOCS_DIR", Path("data/docs"))
     as_of: date = date.fromisoformat(os.getenv("AS_OF", "2026-12-01"))
-    mock_llm: bool = _flag("MOCK_LLM", True)
     llm_provider: str = os.getenv("LLM_PROVIDER", "").strip().lower()
-    llm_model: str = os.getenv("LLM_MODEL", "").strip()
+    llm_model: str = os.getenv("LLM_MODEL", "").strip()  # answers
+    llm_label_model: str = os.getenv("LLM_LABEL_MODEL", "").strip()  # cheaper model for labelling; empty = llm_model
+    llm_api_key: str = field(default=os.getenv("LLM_API_KEY", "").strip(), repr=False)  # never logged or printed
+    # Mock when asked to, or when no key is configured (DESIGN.md section 13), so a missing key never crashes the demo.
+    mock_llm: bool = _flag("MOCK_LLM", True) or not os.getenv("LLM_API_KEY", "").strip()
     llm_timeout_s: float = float(os.getenv("LLM_TIMEOUT_S", "10"))
     price_in_per_m: float | None = _optional_float("PRICE_IN_PER_M")
     price_out_per_m: float | None = _optional_float("PRICE_OUT_PER_M")
