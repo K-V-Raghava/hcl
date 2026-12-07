@@ -315,6 +315,15 @@ def test_segments_are_exclusive_and_cover_members_with_history(ledger: Ledger) -
     assert all(group.action for group in groups.values())
 
 
+def test_expiry_is_not_member_activity(ledger: Ledger) -> None:
+    """A wallet whose only recent row is an automatic expiry stays Dormant.
+    Counting the expiry as activity would wrongly move quiet members into Drifting or Active."""
+    ledger.post(1, "2025-06-01T01:00:00", "purchase", 500)
+    ledger.post(1, "2026-06-01T01:00:00", "expire", -100)
+    groups = {group.name: group.members for group in segments(ledger.conn, AS_OF)}
+    assert groups["Dormant"] == 1 and groups["Drifting"] == 0
+
+
 def test_summary_matches_kpis_forecast_and_snapshot_queue(ledger: Ledger) -> None:
     """Verify that every summary figure comes from the matching snapshot.
     A burn after as_of cannot count toward yesterday's queue in the summary."""

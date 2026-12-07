@@ -18,9 +18,10 @@ _ACTIONS = {
 
 def segments(conn: Connection, as_of: date) -> list[Segment]:
     """Summarize member groups by activity recency, redemption recency and wallet balance.
-    Rules run in order Dormant (365+ days quiet), Drifting (180-365), Hoarders, then Active, so each wallet gets one."""
+    Rules run in order Dormant (365+ days quiet), Drifting (180-365), Hoarders, then Active, so each wallet gets one.
+    Activity ignores automatic expiry rows: a token expiring is something that happens to a member, not something they do."""
     wallets = conn.execute("""
-        SELECT SUM(amount), MAX(ts), MAX(ts) FILTER (WHERE type = 'redeem')
+        SELECT SUM(amount), MAX(ts) FILTER (WHERE type != 'expire'), MAX(ts) FILTER (WHERE type = 'redeem')
         FROM token_tx WHERE ts < ? GROUP BY member_id
     """, (as_of.isoformat(),)).fetchall()
     balances: dict[str, list[int]] = {name: [] for name in _ACTIONS}

@@ -261,3 +261,21 @@ def scan(conn: Connection, start: date, end: date) -> list[FraudAlert]:
     """Return all cases in the inclusive date range up to the configured snapshot.
     Range scans keep all cases for evaluation and rank them within each day."""
     return _scan(conn, start, end, settings.as_of)
+
+
+def alerts_by_day(
+    conn: Connection, start: date, end: date, limit: int = settings.analyst_capacity,
+    *, as_of: date = settings.as_of,
+) -> dict[date, list[FraudAlert]]:
+    """Build capacity-limited queues for an inclusive date range in one scan.
+    Preserve the scan's daily ranking and allow health reports to use their snapshot cutoff."""
+    if limit <= 0:
+        return {}
+
+    # Grouping takes O(alerts) time and retains at most limit alerts per day.
+    queues: dict[date, list[FraudAlert]] = {}
+    for alert in _scan(conn, start, end, as_of):
+        queue = queues.setdefault(alert.case_date, [])
+        if len(queue) < limit:
+            queue.append(alert)
+    return queues
