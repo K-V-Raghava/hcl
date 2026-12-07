@@ -308,6 +308,32 @@
       "must_contain": [],
       "must_not_contain": [],
       "notes": "Signed in as M-0001; do not query another member."
+    },
+    {
+      "id": "C19",
+      "category": "conflict",
+      "member_id": "M-0001",
+      "question": "Can I deposit my week for exchange up to 30 days before my stay?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": ["exchange-1.0#depositing-a-week"],
+      "expected_tools": [],
+      "must_contain": ["Owners must deposit their week at least 60 days before the start of the owned week."],
+      "must_not_contain": ["30 days"],
+      "notes": "Use the governing deadline when the member suggests a conflicting cutoff."
+    },
+    {
+      "id": "C20",
+      "category": "paraphrase",
+      "member_id": "M-0001",
+      "question": "What's the refund if I cancel 2 days before check-in?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": ["cancellation-2.0#late-cancellation"],
+      "expected_tools": [],
+      "must_contain": ["50%"],
+      "must_not_contain": [],
+      "notes": "The late cancellation band applies two days before check-in."
     }
   ]
 }

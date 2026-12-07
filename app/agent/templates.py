@@ -5,19 +5,28 @@ from datetime import date
 from app.config import settings
 
 
-def balance(balance_rt: int, expiring_30d_rt: int) -> str:
+STAY_DATES = "Please provide check-in and check-out dates (YYYY-MM-DD)."
+BALANCE_DATE = "Please provide one valid balance date (YYYY-MM-DD)."
+BALANCE_FUTURE = "Only current and past balances are available."
+
+
+def balance(balance_rt: int, expiring_30d_rt: int, as_of: date | None = None) -> str:
     """Show the signed-in member's wallet in integer RT.
-    Mention the 30-day expiry window only when the member has tokens at risk."""
+    Show the requested snapshot date or any upcoming expiry for a current wallet."""
+    if as_of is not None:
+        return f"Your balance as of {as_of} was {balance_rt:,} RT."
     text = f"Your balance is {balance_rt:,} RT."
     if expiring_30d_rt:
         text += f" Of those, {expiring_30d_rt:,} RT expire in the next 30 days."
     return text
 
 
-def availability(region: str, start: date, end: date, resorts: list[dict]) -> str:
+def availability(region: str, start: date, end: date, resorts: list[dict], resort_name: str | None = None) -> str:
     """Describe complete stays and their total token cost.
     Cash-only resorts still appear as available with their token restriction spelled out."""
     if not resorts:
+        if resort_name:
+            return f"{resort_name} has no availability for the full stay from {start} to {end}."
         return f"No resort is free every night in {region} from {start} to {end}."
     lines = [f"Available in {region} from {start} to {end} (check-out):"]
     for resort in resorts:

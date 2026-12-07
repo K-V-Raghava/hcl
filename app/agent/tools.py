@@ -79,7 +79,7 @@ def find_resorts(conn: sqlite3.Connection, region: str | None = None,
         params.append(accepts_tokens)
     where = " WHERE " + " AND ".join(predicates) if predicates else ""
     rows = conn.execute(
-        "SELECT resort_id, name, city, accepts_tokens FROM resorts" + where + " ORDER BY resort_id", params,
+        "SELECT resort_id, name, city, region, accepts_tokens FROM resorts" + where + " ORDER BY resort_id", params,
     )
     resorts = [dict(row, accepts_tokens=bool(row["accepts_tokens"])) for row in rows]
     if token_question is not None:
@@ -88,18 +88,23 @@ def find_resorts(conn: sqlite3.Connection, region: str | None = None,
     return resorts
 
 
-def check_availability(conn: sqlite3.Connection, region: str, start: date, end: date) -> list[dict]:
+def check_availability(conn: sqlite3.Connection, region: str, start: date, end: date,
+                       resort_id: str | None = None) -> list[dict]:
     """List resorts with inventory on every night from arrival through the night before departure.
     One row per resort and date means counting positive inventory rows also catches missing nights."""
     nights = (end - start).days
     if nights <= 0:
         raise ValueError("Departure must be later than arrival")
+    resort_filter = "AND r.resort_id = ?" if resort_id else ""
+    args: list[str | int] = [region, start.isoformat(), end.isoformat()]
+    if resort_id:
+        args.append(resort_id)
     rows = conn.execute(
-        """SELECT r.resort_id, r.name, COUNT(*) AS nights, MIN(a.available_units) AS min_units,
+        f"""SELECT r.resort_id, r.name, COUNT(*) AS nights, MIN(a.available_units) AS min_units,
                   SUM(a.rt_per_night) AS total_rt, r.accepts_tokens
            FROM resorts r JOIN availability a ON a.resort_id = r.resort_id
-           WHERE r.region = ? AND a.stay_date >= ? AND a.stay_date < ? AND a.available_units > 0
+           WHERE r.region = ? AND a.stay_date >= ? AND a.stay_date < ? AND a.available_units > 0 {resort_filter}
            GROUP BY r.resort_id HAVING COUNT(*) = ? ORDER BY r.resort_id""",
-        (region, start.isoformat(), end.isoformat(), nights),
+        [*args, nights],
     )
     return [dict(row, accepts_tokens=bool(row["accepts_tokens"])) for row in rows]

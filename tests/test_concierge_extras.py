@@ -10,6 +10,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -256,11 +257,12 @@ def test_exchange_price_paraphrase(conn: sqlite3.Connection) -> None:
     assert [c.chunk_id for c in reply.citations] == ["exchange-1.0#exchange-fee"]
 
 
+@pytest.mark.parametrize("question", ["What is the deadline to deposit my week for a partner exchange?",
+                                     "Can I deposit my week for exchange up to 30 days before my stay?"])
 def test_authority_conflict(conn: sqlite3.Connection, caplog: pytest.LogCaptureFixture,
-                            monkeypatch: pytest.MonkeyPatch) -> None:
+                            monkeypatch: pytest.MonkeyPatch, question: str) -> None:
     """Inspect what the model receives when a guide disagrees with the in-force formal policy.
     A second draft deliberately cites the excluded guide to exercise the verifier independently."""
-    question = "What is the deadline to deposit my week for a partner exchange?"
     loser = "quick-guide-1.0#partner-exchange"
     prompts: list[str] = []
     complete = llm_client.complete_json
@@ -276,7 +278,8 @@ def test_authority_conflict(conn: sqlite3.Connection, caplog: pytest.LogCaptureF
         reply = concierge.answer(conn, question, MEMBER)
     assert reply.status == "answered" and reply.reason is None and "60 days" in reply.answer
     assert [c.chunk_id for c in reply.citations] == ["exchange-1.0#depositing-a-week"]
-    assert len(prompts) == 1 and loser not in prompts[0] and "30 days" not in prompts[0]
+    assert len(prompts) == 1 and loser not in prompts[0]
+    assert "30 days" not in prompts[0].split("</request>", 1)[1] and "30 days" not in reply.answer
     assert loser in caplog.text and concierge.METRICS.counters["conflict_flagged"] == 1
     assert concierge.METRICS.counters[f"conflict_flagged:{loser}"] == 1
 
@@ -285,6 +288,17 @@ def test_authority_conflict(conn: sqlite3.Connection, caplog: pytest.LogCaptureF
         "answer": stale, "claims": [{"chunk_id": loser, "quote": stale}]})
     refused = concierge.answer(conn, "Please, " + question, MEMBER)
     assert refused.status == "abstained" and not refused.citations and loser in refused.reason
+
+
+@pytest.mark.parametrize(("days", "chunk", "fact"), [(2, "late-cancellation", "50%"),
+                                                   (14, "standard-refund", "full refund"),
+                                                   (20, "standard-refund", "full refund")])
+def test_cancellation_band(conn: sqlite3.Connection, days: int, chunk: str, fact: str) -> None:
+    """Check both refund bands and the inclusive boundary against indexed policy.
+    When both bands are retrieved, the one whose cutoff fits the stated days must win."""
+    reply = concierge.answer(conn, f"What's the refund if I cancel {days} days before check-in?", MEMBER)
+    assert reply.status == "answered" and fact in reply.answer
+    assert [c.chunk_id for c in reply.citations] == [f"cancellation-2.0#{chunk}"]
 
 
 def test_cache_hit_skips_index_scan(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -323,6 +337,17 @@ def test_private_numbers_masked_at_model_boundary(conn: sqlite3.Connection, monk
         assert "M-0001" in prompt and "2026-12-01" in prompt
         assert all(value not in prompt for value in private)
         assert prompt.count("[number]") == len(private)
+
+
+@pytest.mark.parametrize("ending", ["Thanks, Priya", "Thank you, Priya Rao", "Regards, Priya", "Cheers Priya", "Best,\nPriya"])
+def test_private_signoff_masked_at_model_boundary(conn: sqlite3.Connection, ending: str) -> None:
+    """Capture model prompts for common sign-offs with and without a comma.
+    The name must be masked and the underlying policy question must still get an answer."""
+    with patch.object(llm_client, "complete_json", wraps=llm_client.complete_json) as calls:
+        reply = concierge.answer(conn, f"What is the refund window? {ending}", MEMBER)
+    assert reply.status == "answered" and len(calls.call_args_list) == 1
+    system, user = calls.call_args.args[:2]
+    assert "Priya" not in system + user and "[name]" in user
 
 
 @pytest.mark.parametrize(("question", "expected"), [

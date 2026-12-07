@@ -55,11 +55,19 @@ def extract_region(question: str) -> str | None:
     return "Hawaii" if re.search(r"\b(Maui|Oahu|Big Island|Hawaiian)\b", question, re.I) else None
 
 
+def iso_dates(question: str) -> list[str]:
+    """Find ISO date mentions, including impossible dates.
+    Callers can distinguish missing dates from dates that fail validation."""
+    return re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question)
+
+
 def extract_stay(question: str, as_of: date) -> tuple[date, date] | None:
     """Parse an explicit date pair or the next named holiday into [arrival, departure).
     Holiday selection is anchored on the holiday itself, including when it falls on as_of."""
-    dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question)
-    if len(dates) == 2:
+    dates = iso_dates(question)
+    if dates:
+        if len(dates) != 2:
+            return None
         try:
             start, end = map(date.fromisoformat, dates)
         except ValueError:

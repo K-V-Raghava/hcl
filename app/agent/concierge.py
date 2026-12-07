@@ -52,12 +52,14 @@ _SYNONYMS = {"qualify": "tier", "upgrade": "tier", "upgrades": "tier", "status":
              "expiry": "expire", "expires": "expire", "expiration": "expire", "earning": "earn",
              "transfers": "transfer", "accepts": "accept", "reimburse": "refund", "reimbursed": "refund",
              "reimbursement": "refund", "reservation": "stay", "annual": "year", "yearly": "year",
-             "nights": "night", "shuttles": "shuttle", "cancellations": "cancel", "forfeits": "forfeit",
+             "day": "days", "nights": "night", "shuttles": "shuttle", "cancellations": "cancel", "forfeits": "forfeit",
              "advance": "ahead", "soon": "early", "arrive": "checkin"}
 # A price, time or unit is a requested fact. Alone it cannot identify the activity being priced or timed.
 _FACETS = set("fee refund deadline expire window time timing duration days day many length far early ahead current full".split())
 _CONTEXT = set("owned week partner token pay paying must need take per mean".split())
 _RULE_WORDS = {"exchange", "deposit", "dues", "book", "expire", "earn", "fee", "refund"}
+_MODEL_INTENTS = {"policy", "handoff", "out_of_scope"}  # the only routes the label model may pick
+_DAY_THRESHOLD = re.compile(r"\b(at least|less than|within|up to)\s+(\d+)\s+days?\b", re.I)
 _Model = TypeVar("_Model", bound=BaseModel)
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
@@ -201,7 +203,8 @@ def _terms(text: str) -> set[str]:
     """Extract content words, folding common inflections and equivalent membership terminology.
     For example, an upgrade question can match a section describing Silver status."""
     text = re.sub(r"\bcheck[- ](in|out)\b", r"check\1", _normalise_phrases(text), flags=re.I)
-    words = re.findall(r"[a-z]+", text.casefold())
+    # A threshold's wording describes the cutoff, not the rule's subject.
+    words = re.findall(r"[a-z]+", _DAY_THRESHOLD.sub("days", text).casefold())
     terms = {_SYNONYMS.get(word, word) for word in words if word not in _STOP}
     if words[:1] == ["when"]:
         terms.add("timing")
@@ -315,7 +318,7 @@ def _authoritative_hits(conn: sqlite3.Connection, hits: list[Evidence],
     if not policies or not {"guide", "faq"}.intersection(authority.values()):
         return hits, []
     subjects = [(_terms(part), route) for part, route in _policy_parts(question, intent)]
-    # A common fact such as "fee" is only comparable if both chunks support the same subject.
+    # Compare the same rule subject even when the chunks phrase its cutoff differently.
     topics: dict[str, set[tuple[int, str]]] = {}
     for hit in hits:
         terms = _terms(hit.section + " " + hit.text)
@@ -340,6 +343,19 @@ def _authoritative_hits(conn: sqlite3.Connection, hits: list[Evidence],
     return kept, losers
 
 
+def _matches_day_threshold(days: int | None, quote: str) -> bool:
+    """Check whether a concrete day count fits a quote's stated cutoff.
+    A general question can still cite a rule with any cutoff."""
+    if days is None:
+        return True
+    for comparison, cutoff in _DAY_THRESHOLD.findall(quote):
+        limit = int(cutoff)
+        if not {"at least": days >= limit, "less than": days < limit,
+                "within": days <= limit, "up to": days <= limit}[comparison.lower()]:
+            return False
+    return True
+
+
 def _select_quotes(question: str, intent: Intent, candidates: list[Citation],
                    records: list[ToolResult], eligible: dict[str, set[str]] | None = None) -> list[Citation | None]:
     """Choose one complete quote or a missing result for each explicit sub-question.
@@ -357,6 +373,8 @@ def _select_quotes(question: str, intent: Intent, candidates: list[Citation],
     selected: list[Citation | None] = []
     for subject, route in _policy_parts(question, intent):
         wanted = _terms(subject)
+        duration = re.search(r"\b(\d+)\s+days?\b", _DAY_THRESHOLD.sub("", subject), re.I)
+        days = int(duration[1]) if duration else None
         if selected and selected[-1] and re.search(r"\b(?:they|them)\b", subject, re.I):
             wanted |= _terms(selected[-1].quote) & {"credit", "token"}
         places = [place for row in resorts for place in tools.resort_mentions(subject, row)]
@@ -382,7 +400,11 @@ def _select_quotes(question: str, intent: Intent, candidates: list[Citation],
             local = bool(region and tools.mentions_place(citation.quote, region))
             overlap = len((wanted - _CONTEXT) & words)
             heading = len((wanted - _CONTEXT - _FACETS) & _terms(citation.section))
-            score = (named, local, overlap + numeric, numeric, preferred in words, heading)
+            # A cutoff that fits the stated days wins (2 days -> the 50% rule). If none fits, normal
+            # ranking still lets the rule answer ("30 days before?" -> "at least 60 days").
+            band = (days is not None and bool(_DAY_THRESHOLD.search(citation.quote))
+                    and _matches_day_threshold(days, citation.quote))
+            score = (band, named, local, overlap + numeric, numeric, preferred in words, heading)
             if best is None or score > best:
                 best, chosen = score, citation
         selected.append(chosen)
@@ -421,24 +443,30 @@ def _lookup(records: list[ToolResult], conn: sqlite3.Connection, lookup: Callabl
     return value
 
 
-def _facts(conn: sqlite3.Connection, turn: _Turn, member_id: str, records: list[ToolResult]) -> str:
+def _facts(conn: sqlite3.Connection, turn: _Turn, member_id: str, records: list[ToolResult],
+           balance_date: date | None = None) -> str:
     """Run the lookups for one intent and write its deterministic member-facing text.
     The policy route needs no member lookup, and availability only needs a profile for a default region."""
     today = settings.as_of
     intent, region = turn.intent, turn.region
     if intent == "availability":
+        named = next((row for row in tools.find_resorts(conn)
+                      if tools.mentions_place(turn.question, row["name"].removeprefix("GRI "))), None)
+        if named:
+            region = named["region"]
         if region is None:
             region = _lookup(records, conn, tools.get_profile, member_id=member_id)["home_region"]
         start, end = turn.stay or (today, today + timedelta(days=7))
-        resorts = _lookup(records, conn, tools.check_availability, region=region, start=start, end=end)
-        return templates.availability(region, start, end, resorts)
+        target = {"resort_id": named["resort_id"]} if named else {}
+        resorts = _lookup(records, conn, tools.check_availability, region=region, start=start, end=end, **target)
+        return templates.availability(region, start, end, resorts, named["name"] if named else None)
     if intent == "upgrade":
         profile = _lookup(records, conn, tools.get_profile, member_id=member_id)
         nights = _lookup(records, conn, tools.completed_nights, member_id=member_id, year=today.year)
         return templates.upgrade(profile["tier"], profile["dues_current"], nights, today.year)
     if intent == "balance":
-        wallet = _lookup(records, conn, tools.get_balance, member_id=member_id, as_of=today)
-        return templates.balance(**wallet)
+        wallet = _lookup(records, conn, tools.get_balance, member_id=member_id, as_of=balance_date or today)
+        return templates.balance(**wallet, as_of=balance_date)
     question = _policy_text(_model_question(turn.question))
     resorts = _lookup(records, conn, tools.find_resorts, region=region, token_question=question)
     named = any(tools.resort_mentions(question, row) for row in resorts)
@@ -457,13 +485,16 @@ def _prompt(question: str, member_id: str, records: list[ToolResult], evidence: 
 
 
 def _model_question(question: str) -> str:
-    """Mask introduced names, email addresses, telephone and account numbers before model calls.
+    """Mask introduced and signed names, email addresses, and private numbers before model calls.
     Short member IDs and ISO dates remain available to the router and policy questions."""
     text = re.sub(r"[\w.%+-]+@[\w.-]+\.[a-z]{2,}", "[email]", question, flags=re.I)
     text = re.sub(r"\bM-\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\+?\(?\d+(?:[(). -]+\d+)*",
                   _mask_number, text, flags=re.I)
-    return re.sub(r"\b(my name is|my name's|call me)\s+[^,.;!?\n]+?(?=\s+and\b|[,.;!?\n]|$)",
+    text = re.sub(r"\b(my name is|my name's|call me)\s+[^,.;!?\n]+?(?=\s+and\b|[,.;!?\n]|$)",
                   r"\1 [name]", text, flags=re.I)
+    signoff = r"(?:thanks|thank you|regards|cheers|best)"
+    return re.sub(rf"(^|[.!?,;\n]\s*|\b(?={signoff}\s*,)){signoff}[,\s]+"
+                  r"[^\W\d_]+(?:[ \t’'-]+[^\W\d_]+)*[.!]?\s*\Z", r"\1\n[name]", text, flags=re.I)
 
 
 def _mask_number(match: re.Match[str]) -> str:
@@ -609,13 +640,26 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
                 try:
                     intent = _call(tracer, _PROMPTS["label"], masked,
                                    Label, lambda: {"intent": "policy"}, model=settings.llm_label_model or None).intent
+                    # Lookups run only when the keyword rules see explicit words for them. The model may only
+                    # choose policy, handoff or out_of_scope, so a mislabel can't swap a policy answer for a lookup.
+                    if intent not in _MODEL_INTENTS:
+                        METRICS.incr("label_overridden")
+                        intent = "policy"
                 except llm_client.LLMError:
                     intent = "policy"
                     cache_key = None  # The fallback must not seed a shared answer.
             intent = intent or "policy"
 
         region = router.extract_region(request) or (previous.region if previous else None)
-        stay = router.extract_stay(request, settings.as_of) or (previous.stay if previous else None)
+        requested_stay = router.extract_stay(request, settings.as_of)
+        dates = router.iso_dates(request) if intent in {"balance", "availability"} else []
+        stay = requested_stay or (previous.stay if previous and not dates else None)
+        balance_date = None
+        if intent == "balance" and len(dates) == 1:
+            try:
+                balance_date = date.fromisoformat(dates[0])
+            except ValueError:
+                pass  # An invalid date gets a clarification without a wallet lookup.
         turn = _Turn(masked, intent, region, stay)
         if other:
             METRICS.incr("refusal:other_member")
@@ -625,10 +669,16 @@ def answer(conn: sqlite3.Connection, question: str, member_id: str, session_id: 
             reply = _Reply("handoff", templates.handoff(), "action_request")
         elif intent == "out_of_scope":
             reply = _Reply("abstained", templates.out_of_scope(), "out_of_scope")
+        elif intent == "availability" and dates and not requested_stay:
+            reply = _Reply("abstained", templates.STAY_DATES, "invalid_stay")
+        elif intent == "balance" and dates and balance_date is None:
+            reply = _Reply("abstained", templates.BALANCE_DATE, "invalid_balance_date")
+        elif balance_date is not None and balance_date > settings.as_of:
+            reply = _Reply("abstained", templates.BALANCE_FUTURE, "future_balance")
         elif reply is None:
             if intent != "policy":
                 with tracer.stage("sql"):
-                    facts = _facts(conn, turn, member_id, records)
+                    facts = _facts(conn, turn, member_id, records, balance_date)
             if intent in {"balance", "availability"}:
                 reply = _Reply("answered", facts)
                 facts = ""

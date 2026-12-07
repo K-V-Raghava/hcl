@@ -206,6 +206,36 @@ def test_lookup_responses(conn: sqlite3.Connection) -> None:
     assert reply.tools[1].args == {"region": "California", "start": "2026-12-01", "end": "2026-12-08"}
 
 
+@pytest.mark.parametrize("dates", ["2027-07-15", "2027-02-30 to 2027-03-03", "2027-07-15 over Thanksgiving"])
+def test_availability_requires_a_valid_stay(conn: sqlite3.Connection, dates: str) -> None:
+    """Ask for a valid date pair when an explicit date cannot be resolved.
+    The clarification must skip both the database and the model."""
+    queries: list[str] = []
+    conn.set_trace_callback(queries.append)
+    reply = _ask(conn, f"Is there availability in Hawaii on {dates}?", "abstained", "label", 0)
+    assert "check-in and check-out dates" in reply.answer and not reply.tools and not queries
+
+
+@pytest.mark.parametrize(("resort", "count"), [("Lava Ridge", 0), ("Palm Bay", 1)])
+def test_availability_for_named_resort(conn: sqlite3.Connection, resort: str, count: int) -> None:
+    """Resolve the resort's region even when the member is based elsewhere.
+    A sold-out property must stay named and must never bring in alternative properties."""
+    reply = _ask(conn, f"Is there availability at {resort} over Thanksgiving?", "answered", "label sql", 0)
+    assert reply.tools[0].args["region"] == "Hawaii"
+    assert [row["name"] for row in reply.tools[0].result["resorts"]] == [f"GRI {resort}"] * count
+    assert resort in reply.answer and "Coral Cove" not in reply.answer
+
+
+def test_dated_balance(conn: sqlite3.Connection) -> None:
+    """Use the ledger balance before the requested date without calling the model.
+    Refuse a future balance before reading the ledger."""
+    past = _ask(conn, "What's my balance on 2025-12-01?", "answered", "label sql", 0)
+    assert past.answer == "Your balance as of 2025-12-01 was 15 RT."
+    assert past.tools[0].args["as_of"] == "2025-12-01"
+    future = _ask(conn, "What's my balance on 2026-12-02?", "abstained", "label", 0)
+    assert future.answer == "Only current and past balances are available." and not future.tools
+
+
 def test_other_member_refusal_precedes_io(conn: sqlite3.Connection) -> None:
     """Another ID anywhere in the question triggers a refusal before SQL or model classification.
     A trace callback detects even an unreported attempt to read the second wallet."""
@@ -380,6 +410,26 @@ def test_label_failure_falls_back_to_policy(conn: sqlite3.Connection, monkeypatc
     monkeypatch.setattr(llm_client, "complete_json", bad_label)
     reply = _ask(conn, "How do I reach the airport?", "answered", "label search llm verify", 2)
     assert reply.intent == "policy" and reply.answer == SHUTTLE
+
+
+def test_model_cannot_route_to_a_lookup(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model label naming a lookup (here availability) is overridden to policy and counted.
+    Lookups need explicit keywords, so "run out" goes down the policy route, never to a resort list."""
+    complete = llm_client.complete_json
+    before = observability.METRICS.counters.get("label_overridden", 0)
+
+    def lookup_label(system: str, user: str, schema: type[BaseModel], mock: Callable[[], dict],
+                     **options: str) -> llm_client.LLMResult:
+        """Return a valid but disallowed lookup intent for the label call only."""
+        if schema is concierge.Label:
+            return complete(system, user, schema, lambda: {"intent": "availability"})
+        return complete(system, user, schema, mock)
+
+    monkeypatch.setattr(llm_client, "complete_json", lookup_label)
+    reply = concierge.answer(conn, "When do my Resort Tokens run out?", "M-0001")
+    assert reply.intent == "policy"
+    assert not any(tool.name == "check_availability" for tool in reply.tools)
+    assert observability.METRICS.counters.get("label_overridden", 0) == before + 1
 
 
 def test_prompt_privacy_and_evidence_delimiters(conn: sqlite3.Connection) -> None:
