@@ -501,7 +501,9 @@ def _verified(draft: DraftAnswer, evidence: list[Evidence], records: list[ToolRe
         allowed = {str(settings.as_of.year), str(settings.silver_nights), str(settings.gold_nights)}
         for record in records:
             allowed.update(str(n) for n in record.result.values() if type(n) is int)
-        for citation in kept:
+        # Prose is never shown; this only catches invented figures. A verified quote's numbers are
+        # grounded even when the quote answered another question, so they don't count as invented.
+        for citation in citations:
             allowed.update(unsupported_numbers(citation.quote, set()))
         if not unsupported_numbers(remaining_text, allowed):
             sentences = []

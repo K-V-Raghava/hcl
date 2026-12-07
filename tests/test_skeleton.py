@@ -87,9 +87,64 @@ def test_llm_invalid_output_raises(monkeypatch):
 
 def test_llm_without_provider_raises(monkeypatch):
     """With mock off and no provider wired, the wrapper fails loudly, never silently."""
-    monkeypatch.setattr(llm_client, "settings", dataclasses.replace(settings, mock_llm=False))
+    monkeypatch.setattr(llm_client, "settings", dataclasses.replace(settings, mock_llm=False, llm_provider=""))
     with pytest.raises(llm_client.LLMError):
         llm_client.complete_json("s", "u", Label, lambda: {"intent": "x"})
+
+
+class _FakeReply:
+    """A stand-in for an httpx response: a status code and a JSON body."""
+
+    def __init__(self, status_code: int, body: dict | None = None):
+        self.status_code, self._body = status_code, body or {}
+
+    def json(self) -> dict:
+        return self._body
+
+
+def _provider(monkeypatch, replies: list[_FakeReply]) -> list[dict]:
+    """Switch the wrapper to OpenRouter with a fake key and queue fake replies; return the sent bodies.
+    No network: httpx.post is replaced, so the tests stay offline."""
+    sent: list[dict] = []
+    fake = dataclasses.replace(settings, mock_llm=False, llm_provider="openrouter", llm_api_key="test-key",
+                               llm_model="test/model")
+    monkeypatch.setattr(llm_client, "settings", fake)
+    monkeypatch.setattr(llm_client.time, "sleep", lambda _: None)
+
+    def post(url, json, headers, timeout):
+        sent.append(json)
+        return replies.pop(0)
+
+    monkeypatch.setattr(llm_client.httpx, "post", post)
+    return sent
+
+
+def test_provider_reply_is_validated_with_usage(monkeypatch):
+    """A provider reply is parsed, validated and carries the provider's token usage.
+    The request asks for a strict JSON schema and providers that don't keep prompts."""
+    body = {"model": "test/model", "choices": [{"message": {"content": '{"intent": "policy"}'}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 5}}
+    sent = _provider(monkeypatch, [_FakeReply(200, body)])
+    result = llm_client.complete_json("s", "u", Label, lambda: {"intent": "balance"})
+    assert result.data.intent == "policy" and not result.mock
+    assert (result.tokens_in, result.tokens_out) == (50, 5)
+    schema = sent[0]["response_format"]["json_schema"]
+    assert schema["strict"] and schema["schema"]["additionalProperties"] is False
+    assert sent[0]["provider"] == {"data_collection": "deny"}
+
+
+def test_provider_retries_once_then_fails(monkeypatch):
+    """A 429 is retried once; two in a row raise LLMError instead of looping.
+    Content that isn't JSON also raises, so the concierge hands off."""
+    ok = {"choices": [{"message": {"content": '{"intent": "upgrade"}'}}]}
+    _provider(monkeypatch, [_FakeReply(429), _FakeReply(200, ok)])
+    assert llm_client.complete_json("s", "u", Label, lambda: {}).data.intent == "upgrade"
+    _provider(monkeypatch, [_FakeReply(429), _FakeReply(503)])
+    with pytest.raises(llm_client.LLMError):
+        llm_client.complete_json("s", "u", Label, lambda: {})
+    _provider(monkeypatch, [_FakeReply(200, {"choices": [{"message": {"content": "not json"}}]})])
+    with pytest.raises(llm_client.LLMError):
+        llm_client.complete_json("s", "u", Label, lambda: {})
 
 
 def test_tracer_records_stages_and_metrics():
