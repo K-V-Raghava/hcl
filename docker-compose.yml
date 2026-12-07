@@ -1,0 +1,40 @@
+# Run the API and Streamlit UI from the same local demo image.
+services:
+  api:
+    image: gri-resort
+    build: .
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      HOME: /tmp
+      MOCK_LLM: ${MOCK_LLM:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_LABEL_MODEL: ${LLM_LABEL_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-10}
+      PRICE_IN_PER_M: ${PRICE_IN_PER_M:-}
+      PRICE_OUT_PER_M: ${PRICE_OUT_PER_M:-}
+    # Libraries can use /tmp without writing to the image filesystem.
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+  ui:
+    image: gri-resort
+    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    environment:
+      API_URL: http://api:8000
+      HOME: /tmp
+    ports:
+      - "${UI_PORT:-8501}:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    # The image healthcheck probes the API port, which the UI does not serve.
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

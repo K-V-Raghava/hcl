@@ -15,6 +15,8 @@ cp .env.example .env                                  # MOCK_LLM=true works with
 .venv/bin/uvicorn app.main:app --port 8000            # API, docs at http://localhost:8000/docs
 .venv/bin/streamlit run frontend/app.py               # UI at http://localhost:8501
 ```
+Or with Docker: `make up` (API on 8000, UI on 8501; `make up API_PORT=8001` if 8000 is busy), then `make smoke`.
+`make help` lists every command. For startup checks, troubleshooting and rollback, see [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 ## Test it
 ```bash

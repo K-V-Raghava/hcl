@@ -1,0 +1,20 @@
+# Keep secrets, local environments and generated data out of the build context.
+.git
+.venv
+__pycache__
+.pytest_cache
+*.db
+*.db-journal
+.env
+.env.*
+private_data/
+*.log
+logs/
+evaluation/report.json
+PROGRESS.md
+CLAUDE.md
+.claude/
+node_modules/
+.cache/
+models/
+.streamlit/secrets.toml
