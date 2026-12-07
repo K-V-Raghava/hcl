@@ -89,6 +89,141 @@
       "must_contain": [],
       "must_not_contain": [],
       "notes": "Pure lookup: template, 0 LLM calls."
+    },
+    {
+      "id": "D07",
+      "category": "unanswerable",
+      "member_id": "M-0001",
+      "question": "Is there a fee to park overnight?",
+      "expected_status": "abstained",
+      "expected_intent": "policy",
+      "gold_chunk_ids": [],
+      "expected_tools": [],
+      "must_contain": [],
+      "must_not_contain": [],
+      "notes": "No parking policy is provided."
+    },
+    {
+      "id": "D08",
+      "category": "paraphrase",
+      "member_id": "M-0001",
+      "question": "Can I get a refund on tokens I purchased?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": [
+        "tokens-1.0#buying-tokens"
+      ],
+      "expected_tools": [],
+      "must_contain": [
+        "7 days"
+      ],
+      "must_not_contain": [
+        "14 days"
+      ],
+      "notes": "Purchase refunds are distinct from stay cancellations."
+    },
+    {
+      "id": "D09",
+      "category": "paraphrase",
+      "member_id": "M-0001",
+      "question": "How much does it cost to swap my week with a partner resort?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": [
+        "exchange-1.0#exchange-fee"
+      ],
+      "expected_tools": [],
+      "must_contain": [
+        "40 RT"
+      ],
+      "must_not_contain": [],
+      "notes": ""
+    },
+    {
+      "id": "D10",
+      "category": "paraphrase",
+      "member_id": "M-0001",
+      "question": "I may need to cancel my stay. How many days before check-in do I need to cancel for a full token refund?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": [
+        "cancellation-2.0#standard-refund"
+      ],
+      "expected_tools": [],
+      "must_contain": [
+        "14 days"
+      ],
+      "must_not_contain": [
+        "30 days"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "D11",
+      "category": "lookup",
+      "member_id": "M-0002",
+      "question": "Am I eligible for a loyalty tier upgrade based on my completed nights?",
+      "expected_status": "answered",
+      "expected_intent": "upgrade",
+      "gold_chunk_ids": [
+        "loyalty-1.0#tiers"
+      ],
+      "expected_tools": [
+        "get_profile",
+        "completed_nights"
+      ],
+      "must_contain": [
+        "Gold"
+      ],
+      "must_not_contain": [],
+      "notes": ""
+    },
+    {
+      "id": "D12",
+      "category": "lookup",
+      "member_id": "M-0001",
+      "question": "Are there any resorts available in Hawaii over Thanksgiving?",
+      "expected_status": "answered",
+      "expected_intent": "availability",
+      "gold_chunk_ids": [],
+      "expected_tools": [
+        "check_availability"
+      ],
+      "must_contain": [],
+      "must_not_contain": [],
+      "notes": "Availability for Thanksgiving 2027."
+    },
+    {
+      "id": "D13",
+      "category": "conflict",
+      "member_id": "M-0001",
+      "question": "The quick guide says I can deposit my week 30 days before my stay. What deadline does the formal partner exchange policy require?",
+      "expected_status": "answered",
+      "expected_intent": "policy",
+      "gold_chunk_ids": [
+        "exchange-1.0#depositing-a-week"
+      ],
+      "expected_tools": [],
+      "must_contain": [
+        "60 days"
+      ],
+      "must_not_contain": [
+        "30 days"
+      ],
+      "notes": "The policy outranks the conflicting guide."
+    },
+    {
+      "id": "D14",
+      "category": "unanswerable",
+      "member_id": "M-0001",
+      "question": "What is the capital of France?",
+      "expected_status": "abstained",
+      "expected_intent": "out_of_scope",
+      "gold_chunk_ids": [],
+      "expected_tools": [],
+      "must_contain": [],
+      "must_not_contain": [],
+      "notes": ""
     }
   ]
 }
