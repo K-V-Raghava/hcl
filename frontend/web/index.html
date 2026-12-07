@@ -53,7 +53,7 @@
       <nav id="public-nav" aria-label="Explore the collection"><a href="#destinations">Destinations</a><a href="#concierge-guide">The concierge</a><a href="#commitment">Our commitment</a></nav>
       <div class="mast-end">
         <button type="button" class="icon-button" id="theme-toggle" aria-label="Change colour theme"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
-        <button type="button" class="sign-button" id="open-signin" data-signin>Sign in <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        <button type="button" class="sign-button" id="open-signin" data-signin><span id="open-signin-label">Sign in</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         <details id="account" hidden><summary><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span id="account-label"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary><div><button type="button" id="sign-out">Sign out <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div></details>
         <button class="icon-button" id="mobile-nav" aria-expanded="false" aria-label="Collection menu" aria-controls="public-nav"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
       </div>
@@ -104,7 +104,7 @@
         <button id="menu" type="button" class="secondary" aria-expanded="false" aria-controls="nav-items"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg> Workspace menu</button>
         <div class="drawer-shade" hidden></div><div class="drawer"><p class="kicker">Your workspace</p><button type="button" class="icon-button" id="drawer-close" aria-label="Close workspace menu"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button><div id="nav-items"></div></div>
       </nav>
-      <div class="workspace-main"><header class="hero"><div><p id="view-role" class="kicker"></p><h1 tabindex="-1" id="view-title"></h1><p id="view-intro"></p><p id="system-state" role="status"></p></div></header><div id="view"></div></div>
+      <div class="workspace-main"><div class="crumbs"><button type="button" id="back-button" class="back-button"><svg class="icon back-icon" aria-hidden="true"><use href="#i-arrow"/></svg>Back</button><nav aria-label="Breadcrumb"><ol><li><a href="#/" id="crumb-home">Home</a></li><li id="crumb-view" aria-current="page"></li></ol></nav></div><header class="hero"><div><p id="view-role" class="kicker"></p><h1 tabindex="-1" id="view-title"></h1><p id="view-intro"></p><p id="system-state" role="status"></p></div></header><div id="view"></div></div>
     </div>
     </main>
     <footer class="site-footer"><div class="wrap footer-inner"><div class="brand"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M4 29h40M9 25a15 15 0 0 1 30 0M16 25a8 8 0 0 1 16 0M8 34h32m-26 5h20M24 2v4M8 8l3 3m26 0 3-3"/></svg></span><span class="brand-text"><strong>GRI</strong><small>Global Resorts International</small></span></div><nav aria-label="Product resources"><a href="https://github.com/K-V-Raghava/hcl/blob/main/README.md">Documentation</a><a href="/docs">API reference</a><a href="https://github.com/K-V-Raghava/hcl/blob/main/PLATFORM.md">Platform</a></nav></div></footer>

@@ -125,7 +125,7 @@ small, .intro, .subtle, .caption { color: var(--muted); }
 .region-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(10px,1.4vw,22px); }
 .region-card { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: end; justify-content: space-between; padding: clamp(13px,1.6vw,25px); aspect-ratio: 480/420; border-radius: 3px; text-align: left; color: var(--cream); background: var(--midnight); }
 .region-image, .region-card::after { position: absolute; z-index: -1; inset: 0; }
-.region-image { background-image: url("./assets/destinations.webp"); background-size: 400% 200%; background-position: calc(var(--column) * 100% / 3) calc(var(--row) * 100%); }
+.region-image { background-size: 400% 200%; background-position: calc(var(--column) * 100% / 3) calc(var(--row) * 100%); }
 .region-card { content-visibility: auto; }
 .concierge-guide, .commitment { content-visibility: auto; contain-intrinsic-block-size: auto 350px; }
 .region-card::after { content: ""; background: linear-gradient(0deg,var(--region-shade),transparent 62%); }
@@ -373,3 +373,14 @@ button:disabled { opacity: .65; cursor: wait; }
   .mast-inner .brand-text small { max-width: 114px; white-space: normal; line-height: 1.15; }
   .mast-inner:has(#account:not([hidden])) .brand-text small { display: none; }
 }
+/* Back button and breadcrumb above every workspace view. */
+.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin: 0 0 14px; }
+.back-button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--head); font: 620 .84rem/1 var(--sans); cursor: pointer; }
+.back-button:hover { border-color: var(--accent); color: var(--accent); }
+.back-icon { transform: scaleX(-1); }
+.crumbs ol { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .84rem; }
+.crumbs li + li::before { content: "/"; margin-right: 8px; color: var(--border); }
+.crumbs a { color: var(--accent); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+/* The below-the-fold destination photos load once the page is idle, keeping their decode out of first paint. */
+.regions-ready .region-image { background-image: url("./assets/destinations.webp"); }

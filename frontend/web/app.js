@@ -62,6 +62,8 @@ function measureLoad() {
     mark_bytes: bytes(e => e.name.endsWith("/mark.svg"))};
 }
 window.addEventListener("load", () => setTimeout(measureLoad, 0), {once: true});
+// Load the destination photo sprite after first paint, when the main thread is idle.
+window.addEventListener("load", () => (window.requestIdleCallback || setTimeout)(() => document.body.classList.add("regions-ready")), {once: true});
 
 // Fetch JSON within a deadline and preserve the API's error status and human-readable message.
 // A single wrapper measures complete requests (including body parsing) for every view.
@@ -691,8 +693,9 @@ async function refreshOps(epoch) {
 }
 // Activate only views in the current role, with a generation counter for in-flight reads.
 // Navigating away stops ops polling and prevents a slow response replacing the new view.
-async function showView(key, moveFocus = true) {
+async function showView(key, moveFocus = true, record = true) {
   if (!roles[state.role]?.[1].includes(key)) return;
+  if (record) recordPage({page:"view", view:key}, key !== state.view);
   clearTimeout(state.timer);
   const epoch = ++state.epoch;
   state.view = key;
@@ -702,6 +705,7 @@ async function showView(key, moveFocus = true) {
   const [title,,intro] = views[key];
   $("#view-role").textContent = state.role === "member" ? "Member services" : roles[state.role][0];
   $("#view-title").textContent = title;
+  $("#crumb-view").textContent = title;
   $("#view-intro").textContent = intro;
   document.title = title+" · GRI Resort Intelligence";
   if (moveFocus) $("#view-title").focus({preventScroll:true});
@@ -739,15 +743,7 @@ async function signIn() {
   state.member = member?$("#entry-member").value:"M-0001";
   state.day = "2026-11-30";
   $("#sign-in").close();
-  $("#landing").hidden = true;
-  $("#public-nav").hidden = true;
-  $("#mobile-nav").hidden = true;
-  $("#open-signin").hidden = true;
-  $("#account").hidden = false;
-  window.scrollTo(0,0);
-  $("#workspace").hidden = false;
-  const source = $(".cover-image").currentSrc.match(/napali-(768|1280|2400)\.webp$/)?.[1] || "1280";
-  $("#workspace").style.setProperty("--workspace-photo",`url("./assets/napali-${source}.webp")`);
+  showWorkspace();
   $("#account-label").textContent = member ? state.member : roles[state.role][0];
   const session = state.conversations;
   showView(roles[state.role][1][0]);
@@ -769,18 +765,68 @@ function signOut() {
   Object.assign(state,{role:"",member:"",view:"",health:null,resort:"",day:"",conversations:new Map()});
   $("#view").replaceChildren();
   $("#system-state").textContent = "";
+  showLanding();
+  try { history.replaceState({page:"home", depth:0}, "", location.pathname + location.search); } catch { /* sandboxed preview */ }
+  $("#open-signin").focus({preventScroll:true});
+}
+// Show the signed-in workspace: hide the public collection and reveal the account menu.
+// Shared by sign-in, the "Your workspace" button and browser forward navigation.
+function showWorkspace() {
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  $("#landing").hidden = true;
+  $("#public-nav").hidden = true;
+  $("#mobile-nav").hidden = true;
+  $("#open-signin").hidden = true;
+  $("#account").hidden = false;
+  $("#workspace").hidden = false;
+  const source = $(".cover-image").currentSrc.match(/napali-(768|1280|2400)\.webp$/)?.[1] || "1280";
+  $("#workspace").style.setProperty("--workspace-photo",`url("./assets/napali-${source}.webp")`);
+  window.scrollTo(0,0);
+}
+// Show the public home page; a signed-in visitor keeps the session and gets a "Your workspace" button.
+// Used by sign-out, the Back button, the Home breadcrumb, the logo and browser back navigation.
+function showLanding() {
+  ++state.epoch;
+  clearTimeout(state.timer);
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
   $("#workspace").hidden = true;
   closeDrawer();
   $("#account").open = false;
-  $("#account").hidden = true;
+  $("#account").hidden = !state.role;
   $("#landing").hidden = false;
   $("#public-nav").hidden = false;
   $("#mobile-nav").hidden = false;
   $("#open-signin").hidden = false;
+  $("#open-signin-label").textContent = state.role ? "Your workspace" : "Sign in";
   document.title = "Global Resorts International · The Collection";
   window.scrollTo(0,0);
-  $("#open-signin").focus({preventScroll:true});
 }
+// Push or replace one browser-history entry; depth counts in-app steps so Back knows whether a previous page exists.
+// Example: home (depth 0) -> concierge (1) -> token health (2); Back from token health returns to concierge.
+function recordPage(entry, push) {
+  const depth = (history.state?.depth ?? 0) + (push ? 1 : 0);
+  const url = entry.page === "view" ? `#/${entry.view}` : location.pathname + location.search;
+  try { history[push ? "pushState" : "replaceState"]({...entry, depth}, "", url); } catch { /* history can be unavailable in sandboxed previews */ }
+}
+// Go to the home page and record it, so browser Back returns to the view the visitor left.
+function goHome() {
+  showLanding();
+  recordPage({page:"home"}, true);
+  $("#main").focus({preventScroll:true});
+}
+// The workspace Back button: previous in-app page when one exists, otherwise the home page.
+function goBack() {
+  if ((history.state?.depth ?? 0) > 0) history.back();
+  else goHome();
+}
+// Browser back/forward: restore the recorded view for a signed-in visitor, otherwise show home.
+window.addEventListener("popstate", event => {
+  const entry = event.state || {page:"home"};
+  if (entry.page === "view" && roles[state.role]?.[1].includes(entry.view)) {
+    showWorkspace();
+    showView(entry.view, true, false);
+  } else showLanding();
+});
 
 $("#entry-form").addEventListener("change",entryFields);
 document.addEventListener("submit", event => {
@@ -947,9 +993,19 @@ document.addEventListener("click",event=>{
   if (!target.closest("#definition-popover")) closeTip();
   if (!target.closest("#account")) $("#account").open = false;
   if (target.closest("#theme-toggle")) updateTheme(true);
+  if (target.closest("#back-button")) goBack();
+  if (target.closest("#crumb-home") || (state.role && target.closest(".masthead .brand"))) {
+    event.preventDefault();
+    goHome();
+  }
   if (target.closest("[data-signin]")) {
     if ($("#region-detail").open) $("#region-detail").close();
-    $("#sign-in").showModal();
+    if (state.role) {
+      const key = state.view || roles[state.role][1][0];
+      state.view = "";  // force a new history entry, so Back returns to this home page
+      showWorkspace();
+      showView(key);
+    } else $("#sign-in").showModal();
   }
   if (target.closest("[data-close]")) target.closest("dialog").close();
   if (target instanceof HTMLDialogElement && target.matches(":modal")) {
@@ -998,6 +1054,7 @@ window.addEventListener("resize",()=>{
 });
 scheme.addEventListener("change",()=>updateTheme());
 updateTheme();
+recordPage({page:"home"}, false);
 if (new URLSearchParams(location.search).get("signin") === "1") $("#open-signin").click();
 document.querySelectorAll("[data-term]").forEach(el=>el.insertAdjacentHTML("beforeend",info(el.dataset.term)));
 loadDirectory();
