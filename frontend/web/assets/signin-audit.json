@@ -1,0 +1,82 @@
+{
+  "description": "Lighthouse cold navigations of the public collection and sign-in dialog using the standard desktop and mobile profiles. Sizes are decoded bytes.",
+  "asset_bytes": {
+    "html_bytes": 16904,
+    "js_bytes": 69960,
+    "css_bytes": 27991,
+    "font_bytes": 21032,
+    "destinations_bytes": 143728,
+    "hero_768_bytes": 45350,
+    "hero_1280_bytes": 85856,
+    "hero_2400_bytes": 225732,
+    "mark_bytes": 363
+  },
+  "signin": {
+    "desktop": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "lcp_ms": 646.15,
+      "fcp_ms": 206.15,
+      "cls": 0.00016966332122114237,
+      "long_tasks": 0,
+      "longest_task_ms": 0,
+      "requests": 8,
+      "external_requests": 0,
+      "raw_bytes": 515220,
+      "transfer_bytes": 430933,
+      "hero_key": "hero_2400_bytes",
+      "directory_bytes": 9510
+    },
+    "mobile": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "lcp_ms": 1748.23,
+      "fcp_ms": 1089.58,
+      "cls": 0,
+      "long_tasks": 0,
+      "longest_task_ms": 0,
+      "requests": 8,
+      "external_requests": 0,
+      "raw_bytes": 334838,
+      "transfer_bytes": 250452,
+      "hero_key": "hero_768_bytes",
+      "directory_bytes": 9510
+    }
+  },
+  "version": "12.2.1",
+  "tested_at": "2026-12-07T09:37:24.097Z",
+  "desktop": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "lcp_ms": 648.11,
+    "fcp_ms": 296.11,
+    "cls": 0.0001641956155327905,
+    "long_tasks": 0,
+    "longest_task_ms": 0,
+    "requests": 8,
+    "external_requests": 0,
+    "raw_bytes": 515220,
+    "transfer_bytes": 430933,
+    "hero_key": "hero_2400_bytes",
+    "directory_bytes": 9510
+  },
+  "mobile": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "lcp_ms": 1735.0,
+    "fcp_ms": 758.0,
+    "cls": 3.356631252050907e-05,
+    "long_tasks": 1,
+    "longest_task_ms": 50,
+    "requests": 8,
+    "external_requests": 0,
+    "raw_bytes": 334838,
+    "transfer_bytes": 250452,
+    "hero_key": "hero_768_bytes",
+    "directory_bytes": 9510
+  }
+}

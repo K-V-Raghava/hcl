@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -9,6 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager, asynccontextmanager, closing, suppress
 from datetime import date, timedelta
 from functools import partial
+from pathlib import Path
 from sqlite3 import Connection
 from threading import Lock
 from typing import Annotated, TypeVar, cast
@@ -19,11 +21,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError, StarletteHTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BeforeValidator
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.staticfiles import StaticFiles
 
 from app.agent.concierge import answer
 from app.agent.llm_client import call_count
 from app.config import _flag, settings
 from app.db import connect
+from app.forecast.api import router as forecast_router
 from app.observability import METRICS
 from app.schemas import (
     AskRequest,
@@ -82,6 +87,24 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="GRI Resort Intelligence", lifespan=_lifespan)
+app.include_router(forecast_router)  # D1: read-only routes over the published forecast bundle
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+_ROOT = Path(__file__).resolve().parents[1]
+LOAD_REPORT_PATH = _ROOT / "evaluation" / "results" / "load_report.json"
+app.mount("/ui", StaticFiles(directory=_ROOT / "frontend" / "web", html=True), name="web_ui")
+
+
+@app.get("/perf/load-report")
+def load_report(request: Request) -> JSONResponse:
+    """Serve the most recently saved load test report for the ops dashboard.
+    A missing run has its own empty state, while unreadable results are logged."""
+    try:
+        return JSONResponse(json.loads(LOAD_REPORT_PATH.read_text(encoding="utf-8")))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "No load report yet.") from exc
+    except (OSError, ValueError):
+        logger.exception("Could not read the load report at %s", LOAD_REPORT_PATH)
+        return _error(request, 500, "internal", "The load report could not be read.")
 
 
 def _error(
@@ -133,9 +156,12 @@ async def _invalid_input(request: Request, exc: RequestValidationError) -> JSONR
 async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     """Translate route and framework HTTP errors to the shared schema.
     Preserve protocol headers such as Allow for method errors."""
-    codes: dict[int, ErrorCode] = {401: "unauthorised", 404: "not_found"}
+    codes: dict[int, ErrorCode] = {401: "unauthorised", 404: "not_found", 503: "internal"}
     code = codes.get(exc.status_code, "invalid_input")
-    return _error(request, exc.status_code, code, str(exc.detail), headers=exc.headers)
+    detail = exc.detail
+    if isinstance(detail, dict):  # D1 routes nest a readable message under "error"
+        detail = detail.get("error", {}).get("message", str(detail))
+    return _error(request, exc.status_code, code, str(detail), headers=exc.headers)
 
 
 @app.exception_handler(FileNotFoundError)

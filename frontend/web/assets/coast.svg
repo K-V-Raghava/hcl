@@ -1,0 +1,67 @@
+<!-- Original coastal illustration of the fictional Coral Cove, Maui. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 740" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x2=".25" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#6fa4b0"/><stop offset=".42" stop-color="#a5c4bc"/><stop offset=".77" stop-color="#f5c59f"/><stop offset="1" stop-color="#f1d6b0"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".28" y2="1">
+      <stop stop-color="#a9d3c7"/><stop offset=".44" stop-color="#3c999c"/><stop offset="1" stop-color="#164f65"/>
+    </linearGradient>
+    <linearGradient id="cliff" x1="0" y1="0" x2="1" y2=".7">
+      <stop stop-color="#204f52"/><stop offset=".46" stop-color="#527d65"/><stop offset="1" stop-color="#9fa47c"/>
+    </linearGradient>
+    <pattern id="water" width="207" height="53" patternUnits="userSpaceOnUse" patternTransform="skewX(-13)">
+      <path d="M5 11q12-2 35 0m47 29q22-2 43 0m31-21 16-1" fill="none" stroke="#e4efe0" opacity=".26" stroke-linecap="round" stroke-width="1.5"/>
+    </pattern>
+    <g id="frond" fill="currentColor">
+      <path d="M0 0Q37-37 101-24 48-30 0 2Z"/>
+      <path d="M5-3Q12-22 32-30L14-9Q25-31 46-35L25-15Q39-36 63-36L40-22Q55-37 79-32L57-24Q75-36 94-27L73-25Q90-31 103-22Q82-29 67-20L77-27Q60-25 48-14L57-23Q37-18 29-9L37-18Q22-12 14-3L19-10Z"/>
+    </g>
+    <g id="palm" fill="currentColor">
+      <path d="M0 2Q-7 81-31 160L-21 161Q0 78 3 2Z"/>
+      <use href="#frond" transform="rotate(3)"/><use href="#frond" transform="rotate(31) scale(.87)"/>
+      <use href="#frond" transform="rotate(62) scale(.67)"/><use href="#frond" transform="rotate(-32) scale(.76)"/>
+      <use href="#frond" transform="scale(-.9 .9) rotate(-13)"/><use href="#frond" transform="scale(-.81 .8) rotate(35)"/>
+      <use href="#frond" transform="scale(-.65 .65) rotate(66)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h800v490H0z"/>
+  <circle cx="568" cy="228" r="64" fill="#ffdead"/>
+  <g fill="#fae0bd" opacity=".65">
+    <path d="M-18 181q50-1 79-12 55 4 79-5 33 1 64 11l68 5q-90 7-290 1Z"/>
+    <path d="M273 106q56 0 69-6 20-10 49-4 22 2 38 11l46 3q-111 6-202-4Z"/>
+    <path d="M513 246q41 0 80-6 39 2 57-4l28 6 63 1q-103 8-228 3Z"/>
+  </g>
+  <path d="m0 313 38-21 34 6 38-21 43-6 29-16 43 11 23-7 34 18 26-5 20 9 48-16 43-28 33 10 31 19 25 5 23 17 21-3 29 20 30 5 24 12 40 3 38 17H0Z" fill="#9faaa0"/>
+  <path d="M0 329 68 292l46 11 34-23 38 11 26-17 66-51 37 16 34 41 38 21 20 17 39 10 41 17H0Z" fill="#73988d"/>
+  <path d="m195 298 83-75-32 66-19 18 26-9-26 19 70-42-9 20 20-11 13-34 27 31-16-6-15 38 35-17 37 21 34 7 27 15H155Z" fill="#8ea692"/>
+  <path d="M0 344h800v396H0z" fill="url(#sea)"/>
+  <path d="M0 344h800v396H0z" fill="url(#water)"/>
+  <path d="M0 206 42 193l33 25 14 29 47 20 29 22 22 2 20 22 25 8 14 13 37 7 16 15 46 4 6 9-86 10-265-4Z" fill="url(#cliff)"/>
+  <g fill="#365d55" opacity=".71">
+    <path d="m43 194 25 42-5 20 30-11 16 23-19-7-8 28-12 10-13 36-23 15 11-49-14 20 9-38-16 11 14-34Z"/>
+    <path d="m137 267 16 32-5 24-17 16 4-21-27 22 20-32Zm52 26 14 19-7 21-14 19 9-35-21 19Z"/>
+  </g>
+  <path d="M0 350q93-22 135-17 38-3 65 8 47-1 74 13l51 5 30 12-86 5q-107-8-155 6L0 411Z" fill="#426e63"/>
+  <path d="M0 397q65-38 164-39 70-4 120 8l63 5-45 5q-81-5-128-2-91 5-174 48Z" fill="#d8bf93"/>
+  <path d="M0 422q83-43 179-46 61-4 130 0 28 2 44-4-8 8-49 8-99-4-145 3-82 15-159 53Z" fill="#deeee0"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M363 372q123-15 209-9m-270 35q87-20 171-16m-358 55q74-31 138-32m300-57h91m-39 14h75" stroke="#ecdbc1" opacity=".7" stroke-width="2"/>
+    <path d="M587 391h46m-97 11h21m61 5h45m-76 19h34m-70 8h24m-66 25h41m-37 12h62m-13-101h29" stroke="#f9d7af" opacity=".8" stroke-width="2.4"/>
+  </g>
+  <!-- Two sails against the open water give scale to the headland. -->
+  <g transform="translate(447 429)">
+    <path d="M2-34 1-2h-14Z" fill="#fff0cf"/><path d="M4-27 14-2H4Z" fill="#e8b996"/>
+    <path d="M-16 1h33l-6 4h-22Z" fill="#395d60"/><path d="M-21 8h41" stroke="#b4cbb9" opacity=".7"/>
+  </g>
+  <path d="M800 448q-69 6-107 29-39 25-99 35-81 18-119 51-57 47-152 57-134 18-193 63L0 740h800Z" fill="#e6d1a7"/>
+  <path d="M800 440q-74 10-110 32-34 24-101 37-80 19-119 52-49 42-151 55-123 13-205 65l-57 28q59-13 104-42 64-35 170-46 94-12 153-58 46-36 111-47 68-14 109-42 42-21 96-27Z" fill="#e6f0db"/>
+  <path d="M800 473q-65 6-108 29-55 33-108 41-34 9-65 35 33-19 66-22 84-11 133-38 44-20 82-19Z" fill="#c3a47c"/>
+  <path d="M800 473q-42-1-56 9-26 3-45 17l-26 10q39 2 73-11l54-9Z" fill="#406c60"/>
+  <g color="#41665a"><use href="#palm" transform="translate(745 415) scale(.45)"/><use href="#palm" transform="translate(774 422) scale(-.39 .39)"/></g>
+  <path d="M800 566q-49-2-78 13-35 3-69 28-32-1-78 24-48 2-92 30-60 7-111 44l-73 35h501Z" fill="#326258"/>
+  <g color="#28574d"><use href="#palm" transform="translate(709 533) rotate(-9) scale(.65)"/><use href="#palm" transform="translate(757 490) rotate(7) scale(.72)"/></g>
+  <path d="M0 548q29 17 39 41 37-4 53 28 36 3 62 29 65-3 99 34 56-7 110 28l51 32H0Z" fill="#214d48"/>
+  <g color="#204843"><use href="#palm" transform="translate(58 392) rotate(8) scale(1.38)"/><use href="#palm" transform="translate(3 452) rotate(-14) scale(.96)"/></g>
+  <path d="M0 619q45-14 75 14 43-3 77 27 36-8 77 19 58 1 87 28l68 33H0Zm800-10q-54 2-93 27-43 10-78 37-63 7-98 40l-51 27h320Z" fill="#183e3d"/>
+</svg>
