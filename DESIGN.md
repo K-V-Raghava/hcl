@@ -112,9 +112,9 @@ flowchart TD
 - `bookings(booking_id PK, member_id, resort_id, check_in, nights, status, created_at)`
 - `token_tx(tx_id PK, member_id, ts, type, amount, ref_tx_id NULL, counterparty_id NULL, resort_id NULL, partner_id NULL, booking_id NULL, device_id, channel)`; `type` ∈ `purchase, earn, redeem, transfer_out, transfer_in, refund, expire, fee`; `ref_tx_id` links both legs of a transfer and links a refund to the transaction it reverses
 - `chunks(chunk_id PK, doc_id, title, version, section, effective_from, effective_to, authority, text)` + FTS5 virtual table
-- `fraud_truth(tx_id, pattern, case_member_id, case_date)`, read only by the evaluation, never by the detector
+- `fraud_truth(tx_id, pattern, case_member_id, case_date, is_holdout)`, read only by the evaluation, never by the detector
 - **Indexes** on the columns we filter and join: `token_tx(member_id, ts)`, `token_tx(type, ts)`, `bookings(member_id, check_in)`, `availability(stay_date)`. Hot queries are checked with `EXPLAIN QUERY PLAN`.
-- **Size:** 2,000 members, 40 resorts (3 in Hawaii), 12 partners, about 50k transactions over 36 months, 180 days of availability.
+- **Size:** 2,000 members, 40 resorts (3 in Hawaii), 12 partners, about 50k transactions over 36 months, 365 days of availability (so Thanksgiving 2027 is answerable).
 - Balance = `SUM(amount)` up to `AS_OF`. The generator tracks earned tokens in memory and posts `expire` only for unspent tokens older than 365 days, so the stored ledger stays one simple table.
 - **Planted fraud:** `VELOCITY_BURST`, `NEW_DEVICE_FAST_BURN`, `DORMANT_REACTIVATION`, `PURCHASE_REFUND_CYCLE` (rules, Must), `TRANSFER_RING` (graph, Should); plus benign look-alikes (promotion bursts, family transfers) and one held-out variant per pattern that the rules were not tuned on.
 - Public datasets (Hotel Booking Demand, PaySim) only shape seasonality, lead times and transaction mix. Resort names are invented, and nothing from the datasets is copied into the repo. Sources are in RESEARCH.md.
@@ -242,6 +242,7 @@ class Trace(BaseModel):
 class AskResponse(BaseModel):
     status: Literal["answered", "abstained", "handoff"]
     answer: str
+    intent: Intent                           # balance, availability, token_use, upgrade, policy, handoff, out_of_scope
     citations: list[Citation] = []
     tools: list[ToolResult] = []
     reason: str | None = None                # why abstained or handed off
@@ -250,7 +251,7 @@ class AskResponse(BaseModel):
 
 class TokenKPIs(BaseModel):
     as_of: date; float_rt: int; est_exposure_usd: float; redemptions_last_month_rt: int
-    redemption_rate: float; earn_burn_ratio: float | None; top10_concentration: float
+    redemption_rate: float | None; earn_burn_ratio: float | None; top10_concentration: float | None
 
 class MonthPoint(BaseModel):
     month: str; redeemed_rt: int             # "2026-11"
@@ -268,7 +269,7 @@ class Segment(BaseModel):
 `get_balance(member_id) -> {"balance_rt", "expiring_30d_rt"}` · `get_profile(member_id) -> {"tier", "dues_current", "home_region"}` · `completed_nights(member_id, year) -> int` · `find_resorts(region=None, accepts_tokens=None) -> list[dict]` · `check_availability(region, start, end) -> list[dict]` · `search_policies(query, k=5, as_of=AS_OF) -> list[Evidence]`, where `Evidence = {chunk_id, doc_title, section, version, text, score}`.
 
 Example: header `X-Demo-Member: M-0001`, `POST /concierge/ask {"question": "Do I qualify for a membership upgrade?"}` →
-`{"status": "answered", "answer": "You have 9 completed nights this year and your dues are current, so you qualify for Silver. Gold needs 20 nights.", "citations": [{"chunk_id": "loyalty-1.0#tiers", "doc_title": "Loyalty Guide", "section": "Tiers", "version": "1.0", "quote": "Silver status requires 8 completed nights in a calendar year."}], "tools": [{"name": "completed_nights", "args": {"member_id": "M-0001", "year": 2026}, "result": {"nights": 9}}], "reason": null, "mock": true, "trace": {"request_id": "r-001", "total_ms": 41.2, "stage_ms": {"label": 0.4, "sql": 3.1, "search": 2.7, "llm": 30.5, "verify": 0.6}, "llm_calls": 1, "tokens_in": 1180, "tokens_out": 64, "est_cost_usd": null, "model": "mock"}}` (illustrative values, not measurements)
+`{"status": "answered", "intent": "upgrade", "answer": "You have 9 completed nights this year and your dues are current, so you qualify for Silver. Gold needs 20 nights.", "citations": [{"chunk_id": "loyalty-1.0#tiers", "doc_title": "Loyalty Guide", "section": "Tiers", "version": "1.0", "quote": "Silver status requires 8 completed nights in a calendar year."}], "tools": [{"name": "completed_nights", "args": {"member_id": "M-0001", "year": 2026}, "result": {"nights": 9}}], "reason": null, "mock": true, "trace": {"request_id": "r-001", "total_ms": 41.2, "stage_ms": {"label": 0.4, "sql": 3.1, "search": 2.7, "llm": 30.5, "verify": 0.6}, "llm_calls": 1, "tokens_in": 1180, "tokens_out": 64, "est_cost_usd": null, "model": "mock"}}` (illustrative values, not measurements)
 Empty alert list: `[]` with status 200. Errors use one shape: `{"error": {"code": "invalid_input", "message": "...", "details": {}}, "request_id": "..."}`.
 Endpoints: `POST /concierge/ask` · `GET /tokens/kpis` · `GET /tokens/forecast` · `GET /tokens/alerts?date=&limit=10` · `GET /tokens/segments` · `GET /tokens/summary` · `GET /metrics` · `GET /health`.
 
