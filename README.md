@@ -74,7 +74,9 @@ The decision record covers code routing, lexical retrieval, quote verification, 
 
 ## Performance and scale
 
-Measure application code and model time separately. The load harness applies explicit service-level objectives and the scale generator builds an independent fixture. [Performance and budgets](docs/PERFORMANCE.md) · [Scale and load reproduction](docs/SCALE.md)
+Measure application code and model time separately. The load harness applies explicit service-level objectives and the scale generator builds an independent fixture. [Performance and budgets](docs/PERFORMANCE.md) · [Scale and load reproduction](docs/SCALE.md) · [Resource optimization: 12 measured recommendations](docs/RESOURCE_OPTIMIZATION.md)
+
+**Databases.** Both synthetic SQLite databases are published as release assets (the repository limits files to 100 MB): [data-v1](https://github.com/K-V-Raghava/hcl/releases/tag/data-v1) has `gri.db.gz` (13.6 MB demo database) and `gri_large.db.gz` (955 MB scale fixture, 237 MB compressed), with SHA-256 checksums. Both also rebuild deterministically: `make data` and `python -m app.data.scale --db data/gri_large.db`.
 
 ## Security and governance
 
