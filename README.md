@@ -1,55 +1,76 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# GRI Resort Intelligence (HCLTech hackathon)
-A grounded vacation concierge (D2), Resort Token health and fraud analytics (D3) and the platform
-design that runs them (D4) for Global Resorts International, a fictional company. All data is synthetic.
+# GRI Resort Intelligence
 
-Design: [DESIGN.md](DESIGN.md) · Platform: [PLATFORM.md](PLATFORM.md) · Research: [RESEARCH.md](RESEARCH.md) · Functions: [FUNCTIONS.md](FUNCTIONS.md) · Rules: [AGENTS.md](AGENTS.md)
-Evaluation: [docs/EVALUATION.md](docs/EVALUATION.md) · Performance: [docs/PERFORMANCE.md](docs/PERFORMANCE.md) · Demo: [docs/DEMO.md](docs/DEMO.md) · Runbook: [docs/RUNBOOK.md](docs/RUNBOOK.md)
-
-## Run it
-```bash
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env                                  # MOCK_LLM=true works with no key
-.venv/bin/python -m app.data.generate                 # build data/gri.db (synthetic)
-.venv/bin/python -m app.retrieval.ingest              # index the policy docs
-.venv/bin/uvicorn app.main:app --port 8000            # API, docs at http://localhost:8000/docs
-.venv/bin/streamlit run frontend/app.py               # UI at http://localhost:8501
-```
-Or with Docker: `make up` (API on 8000, UI on 8501; `make up API_PORT=8001` if 8000 is busy), then `make smoke`.
-`make help` lists every command. For startup checks, troubleshooting and rollback, see [docs/RUNBOOK.md](docs/RUNBOOK.md).
+GRI Resort Intelligence is an HCLTech AI Engineer hackathon submission for the fictional Global Resorts International. It forecasts resort occupancy and cash room revenue, answers member questions with verified policy quotes and read-only lookups, and gives finance and fraud teams a reconciled token ledger and ranked review queue. A shared FastAPI service, release gates and operational metrics connect all four domains.
 
 ## What runs
-| Part | Where | What it gives |
+
+Open the [web UI](http://localhost:8000/ui) or the [FastAPI reference](http://localhost:8000/docs). The [Streamlit fallback](http://localhost:8501) runs separately with `make ui`.
+
+| Domain | Web view | API entry points |
 |---|---|---|
-| Concierge (D2) | `POST /concierge/ask` (member from the `X-Demo-Member` header, optional `session_id`) | Balance and availability from lookups (no LLM); policy answers quoted from retrieved, in-force documents; refusals and handoffs otherwise |
-| Token health (D3) | `GET /tokens/kpis`, `/forecast`, `/segments`, `/summary`, `/breakage`, `/health` | Float and exposure, a backtested forecast, cohort breakage, batch health and drift |
-| Fraud (D3) | `GET /tokens/alerts?date=&limit=`, `/anomalies`, `/anomalies/eval` | Nightly top-10 queue with reason codes and evidence; a report-only anomaly model |
-| Ops (D4) | `GET /metrics`, `/health` | p50/p95 per stage and route, cache hits, LLM calls, tokens, cost, memory |
+| D1 · Forecasting | **Forecast** under Employee → Platform/Ops. Select a resort to see occupancy, cash revenue, forecast ranges and proposed actions. | `GET /forecast/health`, `/forecast/resorts`, `/forecast/occupancy/{resort_id}` |
+| D2 · Concierge | **Concierge**. Ask about balances, availability, eligibility and policy. Review answers, quotes and request traces. | `POST /concierge/ask` |
+| D3 · Token health and fraud | **Token health** and **Fraud alerts**. Review float, redemptions, breakage, drift and the evidence behind ranked alerts. | `GET /tokens/kpis`, `/tokens/health`, `/tokens/alerts` |
+| D4 · Platform | **Ops metrics** and **Load test** under Employee → Platform/Ops. Review service timing, model use, browser budgets and recorded ramps. | `GET /health`, `/metrics`, `/perf/load-report` |
 
-D3 results are cached per as-of date and warmed at start-up (`WARM_CACHE=false` skips the warm-up).
+## Quick start
 
-## Test it
-```bash
-.venv/bin/pytest                 # unit tests, offline, MOCK_LLM=true
-.venv/bin/pytest evaluation/     # release gate: retrieval, grounding, fraud and policy-version checks
-GATE_REGRESSION=old_refund_rule .venv/bin/pytest evaluation/   # demo: serving the superseded 30-day rule fails the gate
+Use Python 3.12 for the local environment. The default model mode is labelled mock and runs offline.
+
+```sh
+make setup
+make data
+MOCK_LLM=true make api
 ```
-The gate writes its numbers to `evaluation/report.json`.
 
-```bash
-make perf        # performance gate: prompt size, in-process p95, cold batch time, HTTP errors -> perf_report.json
-make perf-http   # live API with a simulated 300 ms provider (MOCK_LLM_LATENCY_MS): per-route p95, report only
+Choose **Sign in**, then **Member** with `M-0001`, or choose **Employee** and a role. To enable the Forecast view, build an accepted bundle and restart the API. The full pipeline command and serving paths are in the [D1 guide](docs/D1_FORECASTING.md).
+
+```sh
+.venv/bin/python -m pip install -r requirements-forecast.txt
+MOCK_LLM=true .venv/bin/python -m app.forecast.pipeline --fast
 ```
-Budgets and how to read the report: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-With `MOCK_LLM=true`, answers that used the LLM are labelled `mock: true`; they are never presented as real AI output.
+Run `make ui` in a separate terminal for Streamlit. For the container path, run `make up` and then `make smoke`. Use `make up API_PORT=8001` and `make smoke API_PORT=8001` if port 8000 is busy. Run `make help` to list the local commands. See the [runbook](docs/RUNBOOK.md) for startup checks and the [demo script](docs/DEMO.md) for a guided walkthrough.
 
-## Use a real model
-Set these in `.env` (never commit it): `MOCK_LLM=false`, `LLM_PROVIDER=openrouter`, `LLM_MODEL=<openrouter model id>`,
-`LLM_API_KEY=<key>`, and optionally `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT=low` for reasoning models.
-A key alone keeps mock mode on. Tests always run in mock mode unless you pass `MOCK_LLM=false` explicitly.
-Only synthetic data and masked questions (names, emails, phone and card numbers removed) are sent, and requests are routed only to providers that don't keep prompts.
+For live answers, configure an OpenRouter-hosted model in `.env` with `MOCK_LLM=false`, `LLM_PROVIDER=openrouter`, `LLM_MODEL` and `LLM_API_KEY`. The optional settings include `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT`. Start the API with `make api`.
+
+## Results at a glance
+
+| Area | Measured result | Source |
+|---|---|---|
+| Release checks | **223** offline tests passed. The concierge passed **7/7** release checks in mock and live mode. | [Testing](docs/TESTING.md) |
+| D1 · Forecasting | **4.05%** occupancy WAPE versus **14.2%** for seasonal naive, a **71.5%** reduction. The accepted forecast covers **40 resorts × 90 days** using **1.33 million** simulated bookings. | [D1 backtest](docs/D1_FORECASTING.md#full-release-results) |
+| D2 · Concierge | **100%** Recall@5, citation match, status accuracy and required facts on **20 cases**. Zero canary leaks, superseded rules or cross-member answers. Zero wrong answers on the private held-out probes. | [Concierge evaluation](docs/EVALUATION.md#concierge-d2) |
+| D3 · Token health | **100%** ledger reconciliation to **2,715,500 RT**. Redemption WAPE **8.1%** versus **14%** for the trailing mean. | [Token and fraud evaluation](docs/EVALUATION.md#token-health-and-fraud-d3) |
+| D3 · Fraud | **100%** nightly precision@10 and **100%** recall on tuned patterns (**51/51**), with chronological evidence. | [Token and fraud evaluation](docs/EVALUATION.md#token-health-and-fraud-d3) |
+| D4 · Application performance | In-process p95 **under 3 ms**, warm dashboard **8 ms**, and **46% fewer** model calls on a warm single-worker pass. | [Performance measurements](docs/PERFORMANCE.md) |
+| D4 · Throughput | **1,178.6 requests/s** within the mock SLOs with four workers. **2,104 requests** with zero HTTP errors, timeouts or 429s across all mock benchmark runs. | [Scale and load](docs/SCALE.md#slos-and-breaking-points) |
+| D4 · Live ramp | **1,060** live requests and **814** model calls with zero errors, timeouts or provider 429s. Throughput reached **9.62 requests/s**, **34×** the single-request level. | [Live model load](docs/SCALE.md#live-model-run) |
+| D4 · Data scale | **955 MB**, **5,157,265** ledger rows and **7,236** indexed chunks. Indexed balance lookup p95 **0.11 ms** and Recall@5 **100%**. | [Scale fixture](docs/SCALE.md#balance-lookup-bm25-and-frozen-gate) |
+| D4 · Frontend audit | The recorded Lighthouse sign-in audit scored **100/100/100** for performance, accessibility and best practices on desktop and mobile. That run transferred **25 KiB** with zero external requests. | [Frontend audit](docs/PERFORMANCE.md#frontend) |
+
+## Architecture
+
+The same-origin web UI calls a typed FastAPI service. SQLite serves member facts, nightly inventory and an FTS5 policy index. Code routes requests, and the model drafts policy responses from retrieved evidence. D3 computes ledger analytics and chronological fraud queues. D1 training reads the shared catalog and publishes versioned forecast files that the API serves read-only. The enterprise design covers identity, release controls, telemetry and scaling. [System design](DESIGN.md) · [Platform architecture](PLATFORM.md)
+
+## Testing and evaluation
+
+Run `make test` for offline tests and `make gate` for release evaluation. The testing guide covers the forecast gate, performance budgets, load ramps, live-model checks, frontend audits and the stale-policy regression. [Testing guide](docs/TESTING.md) · [Evaluation results](docs/EVALUATION.md)
+
+## Design decisions and trade-offs
+
+The decision record covers code routing, lexical retrieval, quote verification, caching, SQLite concurrency, chronological evaluation and forecast publishing. [Decision record](docs/DECISIONS.md) · [Research](RESEARCH.md) · [Function index](FUNCTIONS.md)
+
+## Performance and scale
+
+Measure application code and model time separately. The load harness applies explicit service-level objectives and the scale generator builds an independent fixture. [Performance and budgets](docs/PERFORMANCE.md) · [Scale and load reproduction](docs/SCALE.md)
+
+## Security and governance
+
+The application uses synthetic GRI data, parameterized read-only SQL, masked questions before inference and schema-validated replies. It treats retrieved text as data and verifies every displayed policy quote. Support agents handle write requests and fraud analysts review alerts. The web UI offers member, support agent, fraud analyst and platform views. The production design uses Microsoft Entra ID sign-in and server-side RBAC. [Platform controls](PLATFORM.md#6-governance-and-security)
 
 ## License
-MIT, see [LICENSE](LICENSE). Squad: K V Raghava Karthikeya, Jaimil N Patel, Nitin.
+
+[MIT](LICENSE).

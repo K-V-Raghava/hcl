@@ -1,4 +1,4 @@
-# Provisional thresholds: reset once after the first measured run and record why in PROGRESS.md.
+# Release thresholds, set from the first measured run; where noted they allow one miss and catch a second.
 # Minimums are inclusive; maximums and zero-tolerance counts are inclusive.
 concierge:
   # Share of cases with the expected section in the top five; protects retrieval coverage.
@@ -9,7 +9,7 @@ concierge:
   citation_quote_match: 1.0
   # Share of cases with the expected status; checks answer and handoff decisions.
   status_accuracy: 0.85
-  # Baseline 17/18; allow one router miss but catch a second.
+  # Baseline 19/20 = 0.95; allows one router miss but catches a second.
   intent_accuracy: 0.94
   # Baseline 14/14 = 1.0; 0.92 allows one miss while catching two or more.
   required_fact_rate: 0.92

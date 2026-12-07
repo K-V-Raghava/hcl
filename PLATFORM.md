@@ -1,19 +1,17 @@
 # GRI enterprise AI platform
 
-This design describes the local demonstration and a proposed enterprise platform.
-GRI and its demonstration data are synthetic; targets are not measured results.
+The local GRI application supplies forecasting, member concierge, token analytics and shared operational controls on synthetic data. This document describes the enterprise target and maps it to the running service. [Local architecture](DESIGN.md#5-architecture)
 
 ## 1. Purpose and tenants
 
-D2 Concierge and D3 Token Health and Fraud are the first tenants.
+D1 forecasting, D2 concierge and D3 token health use shared service contracts and release controls. D2 and D3 are the representative tenant flows for the enterprise platform.
 A shared platform reduces duplicated work and inconsistent controls across teams.
 The central platform team owns identity, networking, the LLM gateway, release policy and telemetry.
 Product teams own their data contracts, evaluations and on-call response.
 
 ## 2. Architecture and flows
 
-The diagram is the enterprise target, not a deployed cloud stack.
-The numbered flows show one D2 question and one D3 batch through the six areas.
+The enterprise target traces a D2 question and a D3 batch through six platform areas. D1 uses the same release boundary for its forecast bundle.
 
 ```mermaid
 flowchart LR
@@ -37,8 +35,10 @@ flowchart LR
     TOOLS["Tool registry with allowlists"]
     LLM["LLM gateway and model"]
     D3["D3 batch scoring and dashboard"]
+    D1["D1 accepted forecast bundle"]
     HUMAN["Support agent or fraud analyst"]
     API -->|"3 question"| D2
+    API -->|"forecast read"| D1
     D2 --> TOOLS
     D2 --> LLM
     D2 --> HUMAN
@@ -60,6 +60,7 @@ flowchart LR
   LAKE --> D3
   GATE -->|"2 approved release"| API
   GATE --> D3
+  GATE --> D1
   D2 --> TRACE
   D3 --> TRACE
   REVIEW --> CI
@@ -91,10 +92,9 @@ flowchart LR
 [Databricks lakehouse](https://learn.microsoft.com/en-us/azure/databricks/lakehouse/medallion/) ·
 [Azure API Management AI gateway](https://learn.microsoft.com/en-us/azure/api-management/genai-gateway-capabilities)
 
-## 3. MVP and enterprise target
+## 3. Local platform and enterprise target
 
-These rows map the planned local build to candidate enterprise services; they do not assert a deployment.
-AWS and Google Cloud choices are comparable starting points, not exact feature equivalents.
+The local components serve the submission. The cloud columns describe candidate managed services for an enterprise deployment.
 
 | Local component and reason | Azure target and reason | AWS equivalent and reason | Google Cloud equivalent and reason |
 |---|---|---|---|
@@ -104,7 +104,7 @@ AWS and Google Cloud choices are comparable starting points, not exact feature e
 | `Tracer` and `/metrics`: local per-request timing and process metrics without another service. | OpenTelemetry and Azure Monitor: correlate service spans and retain centralized telemetry. | OpenTelemetry and Amazon CloudWatch: correlate traces and centralize operational metrics. | OpenTelemetry and Cloud Monitoring: correlate traces and centralize operational metrics. |
 | pytest evaluation gate: repeatable offline checks against frozen cases and thresholds. | Azure Databricks MLflow: track evaluations, traces and versioned model or prompt candidates. | Amazon SageMaker AI: track and evaluate model candidates in managed ML workflows. | Gemini Enterprise Agent Platform: evaluate and manage ML and GenAI candidates. |
 | GitHub Actions: run tests and the gate on each proposed change. | GitHub Actions with Azure deployment controls: promote approved artifacts through environments. | GitHub Actions with AWS deployment controls: reuse the workflow to promote approved artifacts. | GitHub Actions with Google Cloud deployment controls: reuse the workflow to promote approved artifacts. |
-| Streamlit: build the internal dashboard quickly. | Azure-hosted web frontend and the same API: support a customer-facing interface separately. | AWS-hosted web frontend and the same API: support a customer-facing interface separately. | Google Cloud-hosted web frontend and the same API: support a customer-facing interface separately. |
+| Same-origin web UI and Streamlit fallback: browse the API through role-based views. | Azure-hosted web frontend and the same API: support a customer-facing interface separately. | AWS-hosted web frontend and the same API: support a customer-facing interface separately. | Google Cloud-hosted web frontend and the same API: support a customer-facing interface separately. |
 
 [Azure Search](https://learn.microsoft.com/en-us/azure/search/vector-search-overview) ·
 [Databricks evaluation and tracing](https://learn.microsoft.com/en-us/azure/databricks/agents/concepts/) ·
@@ -113,16 +113,9 @@ AWS and Google Cloud choices are comparable starting points, not exact feature e
 
 ## 4. Release gate
 
-The intended local gate runs `pytest evaluation/` against frozen synthetic cases.
-It compares measured results with `evaluation/thresholds.yaml` and reports each check.
-A failed check or missing required evidence must produce a failing exit status.
-GitHub Actions runs the gate on pushes and pull requests to `main`; a repository rule must require its status before it can block a merge.
-The gate implementation and repository rule must be verified during integration.
+The local release gate runs `make gate` against frozen synthetic cases and configured thresholds. A breached assertion returns a failing exit status. The evaluation workflow runs those checks on main-branch pushes and pull requests. The separate D1 workflow trains a bundle and validates the serialized artifacts. [Testing guide](docs/TESTING.md#continuous-integration)
 
-The demonstration regression serves the superseded 30-day refund rule instead of the current 14-day rule.
-That case must fail `superseded_rule_served`, and the candidate must not pass the gate.
-The thresholds are provisional; record the reason when resetting them after the first measured run.
-Held-out fraud variants are reported separately and are not used to tune or gate this release.
+The regression command injects the superseded 30-day refund rule. The safety assertion on `superseded_rule_served` fails. Held-out fraud variants remain a report-only metric. [Regression demonstration](docs/TESTING.md#regression-demo)
 
 For the enterprise target, test in isolated development and test environments before production.
 Shadow traffic has side effects disabled; then send a small cohort to the canary and compare quality, errors and latency.
@@ -144,7 +137,7 @@ Use access-controlled telemetry and omit raw prompts and personal data from cent
 
 Compare D3 confirmed outcomes across markets where enough reviewed cases exist.
 Only consider retraining a candidate when confirmed labels and sustained degradation justify it; run the release gate again before promotion.
-Local fraud results measure synthetic fixture coverage, not real-world performance.
+The local fraud gate measures coverage against labelled synthetic fixtures.
 [Model monitoring](https://learn.microsoft.com/en-us/azure/machine-learning/concept-model-monitoring) ·
 [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)
 
@@ -154,13 +147,13 @@ Local fraud results measure synthetic fixture coverage, not real-world performan
 Apply these functions throughout both tenants' lifecycles, including changes to data and intended use. [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework)
 
 **ISO/IEC 42001:** use an AI management system to establish responsibilities, risk treatment, records and continual improvement.
-The design is a starting point for that system; it does not claim certification or compliance. [ISO/IEC 42001](https://www.iso.org/standard/42001)
+The target uses the standard as guidance for operating controls and review records. [ISO/IEC 42001](https://www.iso.org/standard/42001)
 
 | System card | D2 Concierge | D3 Token Health and Fraud |
 |---|---|---|
 | Intended use | Answer member questions using current policy and authorized lookups. | Show ledger measures and rank explainable alerts for review. |
 | Owner | D2 product team; a named accountable owner must be assigned. | D3 product team; a named accountable owner must be assigned. |
-| Limits | Read-only; uncertain evidence or invalid citations lead to abstention or handoff. | Rules and synthetic tests do not prove real-world fraud accuracy. |
+| Limits | Read-only; uncertain evidence or invalid citations lead to abstention or handoff. | Synthetic fixture coverage and analyst review. |
 | Evaluation | Retrieval, citation, status, isolation and injection cases. | Ledger invariants and precision and recall on synthetic cases, including held-out variants. |
 | Human oversight | Hand off to a support agent when needed or for write requests. | An analyst reviews alerts; never automatically block an account. |
 
@@ -169,13 +162,11 @@ Internal loyalty-fraud triage alone appears outside Annex III on the stated purp
 Reassess classification whenever the purpose materially changes. [EU AI Act](https://eur-lex.europa.eu/eli/reg/2024/1689) ·
 [Commission overview](https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai)
 
-The MVP trusts `X-Demo-Member` from its demo sign-in; it is not real authentication.
-In the target, Microsoft Entra ID authenticates users and managed identities authenticate workloads.
+The web portal provides views for members, support agents, fraud analysts and platform operators. The local concierge uses the selected member ID to scope synthetic wallet lookups. In production, Microsoft Entra ID authenticates users, server-side RBAC authorizes routes and tools, and managed identities authenticate workloads.
 Grant least privilege to data, services and tools; isolate networks and use a managed secrets store.
 Redact personal data before inference: names and email addresses must never reach the LLM.
 Treat documents and user text as data, verify every returned quote against the retrieved chunk, and test an injection canary.
-A tool registry enforces allowlists, authorization and argument checks on the server; all writes require human approval.
-The MVP provides no write tools and hands write requests to a person.
+The enterprise tool registry applies server-side allowlists, RBAC and argument validation. Write requests go through human approval. The local concierge hands write requests to support.
 [Identity and landing zone](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-landing-zone) ·
 [PII redaction](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/overview) ·
 [Prompt Shields](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/content-filter-prompt-shields)
@@ -183,7 +174,7 @@ The MVP provides no write tools and hands write requests to a person.
 ## 7. Resilience and FinOps
 
 Start with an active-passive regional design inside approved geographic boundaries; exercise failover and restore tests.
-Set recovery time objective and recovery point objective as targets with the service owners; values are not yet agreed or measured.
+Set recovery-time and recovery-point targets with service owners and measure them in restore exercises.
 Active-active can reduce failover delay but adds replication, capacity and operational costs.
 Keep policy indexes, backups and logs in approved locations. [Regional design](https://learn.microsoft.com/en-us/azure/well-architected/design-guides/regions-availability-zones)
 
@@ -202,8 +193,7 @@ Meter use by tenant for showback and agree any chargeback policy with product te
 
 ## 8. Scaling path
 
-The multipliers below are planning scenarios, not measurements or automatic migration triggers.
-Use queueing, p95 latency, write contention, index size, batch runtime and memory to decide when to move.
+Use queueing, p95 latency, write contention, index size, batch runtime and memory to compare the planning scenarios below. [Measured load and scale](docs/SCALE.md)
 
 | Area | Around 10x: likely next step | Around 100x: further step | Cost of change vs continuing |
 |---|---|---|---|
@@ -213,4 +203,4 @@ Use queueing, p95 latency, write contention, index size, batch runtime and memor
 | Analytics | Move on-demand pandas work to scheduled batch jobs when runtime affects the API. | Use a warehouse or lakehouse for large batches; add streaming only if detection needs it. | Medium to high data-pipeline work; otherwise memory pressure and delayed alerts grow. |
 | LLM | Add gateway quotas, caching and model routing when throttling or spend warrants them. | Add capacity and consider provisioned throughput for sustained demand. | Medium gateway and operational cost; otherwise rate limits and token spend constrain service. |
 
-At each step, measure the bottleneck first; the local stack remains appropriate for a demo or small internal pilot.
+Re-run the release gate and load profile after each capacity change.

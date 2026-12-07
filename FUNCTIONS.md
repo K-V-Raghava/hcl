@@ -1,7 +1,8 @@
 # Functions
-One line per public function, so anyone can find and explain any piece. Update this file with every change.
 
-## Skeleton (frozen, built and tested)
+Reference for API routes, data pipelines, evaluation and frontend entry points.
+
+## Configuration, database and model client
 | Function | File | What it does | Tested by |
 |---|---|---|---|
 | `Settings` / `settings` | app/config.py | All settings from .env with defaults (paths, clock 2026-12-01, mock flag, prices, thresholds) | test_frozen_clock |
@@ -16,13 +17,25 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `code_ms(trace)` | app/observability.py | Our code's time: end-to-end minus the LLM stage; shown as `code_ms` in /metrics, `code_p95_ms` in the gate report and on the Ops tab | test_code_time_excludes_the_llm_stage |
 | `_call_provider(system, user, model, schema)` / `_strict(schema)` | app/agent/llm_client.py | OpenRouter call with a strict JSON schema, no-logging routing, one retry on timeout/429/5xx, then LLMError | test_provider_reply_is_validated_with_usage, test_provider_retries_once_then_fails |
 
-## Data (app/data/generate.py, WP1)
+## Synthetic data
 | Function | What it does | Tested by |
 |---|---|---|
 | `generate(db_path, seed=42) -> dict` | Rebuilds the 7 generator tables in one transaction (2,000 members, ~52k tx, 365 days of availability, 5 planted fraud patterns + look-alikes) and returns the invariant report; raises `GenerationInvariantError` | tests/test_data.py (9) |
 | CLI `python -m app.data.generate [--db] [--seed]` | Builds data/gri.db and logs the report | manual |
 
-## Retrieval (app/retrieval/, WP3)
+### Scale fixture (app/data/scale.py)
+
+| Function | What it does | Tested by |
+|---|---|---|
+| `build_scale(db_path, ...)` | Builds a fresh large fixture and returns table counts, sizes and phase times. Protects the demo database and core documents. | `test_scale_build`, `test_scale_protects_base_and_existing_output` |
+| `_batches(rows, size)` / `_insert(conn, table, width, rows)` | Stream bounded inserts through the caller's transaction. | `test_scale_build` |
+| `_catalog(...)` | Adds resorts by region and builds their nightly availability using existing catalog conventions. | `test_scale_build` |
+| `_member_history(...)` / `_append_ledger(...)` | Generate extended member histories with linked events and batched ledger writes. | `test_scale_build` |
+| `_sections(...)` / `_write_corpus(...)` | Create local guide and FAQ sections and preserve the core policy documents in the scaled corpus. | `test_scale_build` |
+| `validate(conn)` | Checks integrity, signs, IDs, links, running balances, nightly coverage and index counts. | `test_scale_build` |
+| `main()` | Runs `python -m app.data.scale --db data/gri_large.db` and logs build measurements. | [Scale reproduction](docs/SCALE.md#reproduce) |
+
+## Retrieval (app/retrieval/)
 | Function | What it does | Tested by |
 |---|---|---|
 | `slug(text)` | Section heading -> chunk-id fragment ("Standard refund" -> "standard-refund") | test_slug |
@@ -31,7 +44,7 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `search_policies(conn, query, k=5, as_of=AS_OF) -> list[Evidence]` | BM25 (headings weighted) over chunks in force on as_of, re-ranked by authority policy > guide > faq | test_search_* |
 | `recall_and_mrr(results, gold, k=5)` | Recall@k (share of each question's gold chunks in the top k, averaged) and MRR for the gate | test_recall_and_mrr |
 
-## Concierge (app/agent/, WP4 + A1/A1b)
+## Concierge (app/agent/)
 | Function | File | What it does | Tested by |
 |---|---|---|---|
 | `answer(conn, question, member_id, session_id=None) -> AskResponse` | concierge.py | Routes, looks up, searches, drafts (LLM or labelled mock), verifies, finishes one trace; a session follow-up reuses the last turn's region and dates; only fully verified policy answers are cached | tests/test_agent.py, test_concierge_extras.py, gate |
@@ -53,25 +66,26 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `get_balance(conn, member_id, as_of)` | tools.py | Balance and FIFO tokens expiring in 30 days | test_fifo_balance_and_expiry |
 | `get_profile(conn, member_id)` / `completed_nights(conn, member_id, year)` | tools.py | Tier, dues, home region (never name/email); completed nights in a year | test_profile_and_completed_nights |
 | `find_resorts(...)` / `check_availability(conn, region, start, end)` | tools.py | Resorts by region/token acceptance; resorts free every night of a stay | test_available_every_night |
+| `_place_pattern(place)` | tools.py | Caches escaped, case-insensitive whole-word place patterns for reuse by `mentions_place`. | test_named_destination |
 | `mentions_place(text, place)` / `resort_mentions(question, resort)` | tools.py | Whole-word place matching ("Vail" never matches "availability"); finds a named resort or city in the question | test_named_destination |
 | `verify_claims(claims, evidence)` / `source_sentences(text)` | verify.py | Keeps a claim only if its chunk was retrieved and its quote is a complete sentence of that chunk, word for word | test_claim_strips_and_number_bounds |
 | `is_injection_like(text)` / `unsupported_numbers(answer, allowed)` | verify.py | Instruction-like text filter; numbers not backed by lookups or quotes | test_airport_canary_and_unanswerable |
 | templates (`balance`, `availability`, `upgrade`, `token_use`, `handoff`, `other_member`, `out_of_scope`, `abstain`) | templates.py | Deterministic answer text, 0 LLM calls | test_lookup_responses |
 
-## Token analytics (app/tokens/, WP5)
+## Token analytics (app/tokens/)
 | Function | File | What it does | Tested by |
 |---|---|---|---|
 | `compute_kpis(conn, as_of) -> TokenKPIs` / `member_balances(conn, as_of)` | metrics.py | Float, estimated exposure, last-month net redemptions, redemption rate, earn/burn, top-10 concentration | test_kpis_match_hand_calculation |
 | `forecast_redemptions(conn, as_of, months=3)` | forecast.py | Seasonal-naive projection with backtest WAPE vs trailing mean | test_seasonal_forecast_and_backtest |
 | `fraud_alerts(conn, day, limit=10)` / `scan(conn, start, end)` | fraud.py | Rule + ring alerts per member-day with reason codes and evidence tx ids; top 10 distinct members per day | 13 fraud tests |
 | `segments(conn, as_of)` | segments.py | Dormant / Drifting / Hoarders / Active with one action each; automatic expiries are not activity | test_segments_are_exclusive_and_cover_members_with_history, test_expiry_is_not_member_activity |
-| `alerts_by_day(conn, start, end, limit=10, *, as_of)` | fraud.py | Daily top-10 queues for a date range from ONE ledger scan (91 days: 12.7 s -> 0.35 s). No look-ahead: an alert is delivered on the first day all its evidence exists and keeps its pattern `case_date` | test_daily_queues_match_and_keep_the_highest_ranked, test_health_counts_demand_and_matches_earlier_pattern_dates |
+| `alerts_by_day(conn, start, end, limit=10, *, as_of)` | fraud.py | Daily top-10 queues for a date range from ONE ledger scan (91 days: 12.66 s to 0.37 s). No look-ahead: an alert is delivered on the first day all its evidence exists and keeps its pattern `case_date` | test_daily_queues_match_and_keep_the_highest_ranked, test_health_counts_demand_and_matches_earlier_pattern_dates |
 | `cohort_breakage(conn, as_of)` / `_survival_estimate()` / `breakage_backtest(conn, origins)` | breakage.py | Realised expiry per issuance month (expiry ts - 365 days). Future breakage = unspent FIFO RT per issuance month x the expired share of same-age RT in the last 6 closed cohorts (1,487,275 RT); denominator = gross wallet credits; backtest WAPE on complete origins only | test_breakage_reconciles_with_ledger, test_breakage_weights_unspent_fifo_credits, test_breakage_backtest_uses_only_complete_origins, test_breakage_uses_exact_expiry_across_a_leap_day |
 | `anomalies(conn, as_of, top_n=20)` / `anomaly_eval(conn, as_of)` / `_member_days()` | anomaly.py | IsolationForest over member-day features (report-only, retrospective); top deviating features as reasons; precision@20 and held-out recall vs fraud_truth | test_anomaly_* (3 tests) |
 | `token_health(conn, as_of)` / `_psi()` / `_transaction_mixes()` | health.py | D3 health: batch runtimes, alerts/day vs analyst capacity, detected cases/day, fixture precision with its counts (alerts evaluated, true positives) and label, transaction-mix drift (PSI > 0.2 flags) | test_psi_handles_identical_mixes_and_empty_bins, test_health_* (3 tests) |
 | `summary(conn, as_of) -> Summary` | summary.py | Template summary from computed numbers only | test_summary_matches_kpis_forecast_and_snapshot_queue |
 
-## API and UI (WP6)
+## API and Streamlit
 | Route / function | File | What it does | Tested by |
 |---|---|---|---|
 | `POST /concierge/ask` | app/main.py | Identity from `X-Demo-Member` only; optional `session_id` for follow-ups; 401/404/400 in one error shape | tests/test_api.py (24) |
@@ -79,9 +93,27 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `_cached(key, compute, open_conn)` / `_analytics_in_worker()` | app/main.py | Cache lookup (counts hit/miss), else compute off the event loop with a fresh read-only connection | test_analytics_runs_off_the_event_loop, test_metrics_per_route_and_analytics_cache |
 | `_lifespan()` / `_warm_analytics()` | app/main.py | On start-up, fills the analytics cache in the background so the first dashboard load is warm (`WARM_CACHE=false` turns it off) | test_warmup_can_be_disabled |
 | `GET /metrics` · `GET /health` | app/main.py | Rolling p50/p95, per-route HTTP stats, cache counters, LLM calls, tokens, cost, memory, CPU, threads; health + mock flag | tests/test_api.py |
-| `get_conn()` | app/main.py | One read-only connection per analytics request (tests override it) |
-| `_answer_in_worker(question, member_id, session_id)` | app/main.py | Runs the concierge on a threadpool worker with its own read-only connection, so a slow LLM call never blocks the event loop (load test: lookups 1.2 s -> 5 ms with a simulated 300 ms LLM) | test_concierge_runs_off_the_event_loop | tests/test_api.py |
+| `get_conn()` | app/main.py | Returns a connection factory for worker-local read-only requests | tests/test_api.py |
+| `_answer_in_worker(question, member_id, session_id)` | app/main.py | Runs the concierge on a threadpool worker with its own read-only connection, so a slow LLM call never blocks the event loop (load test: lookups 1.2 s -> 5 ms with a simulated 300 ms LLM) | test_concierge_runs_off_the_event_loop |
+| `app.include_router(forecast_router)` | app/main.py | Mounts the D1 API under `/forecast` on the shared FastAPI service. | tests/forecast/test_api.py, evaluation/test_forecast_gate.py |
+| `app.mount("/ui", ...)` | app/main.py | Serves the portal and static assets on the API origin. | test_ui_serves_app_root, test_ui_asset |
+| `GET /perf/load-report` / `load_report(request)` | app/main.py | Reads the saved JSON benchmark report. Returns 404 when absent and 500 for unreadable results. | test_saved_load_report, test_missing_load_report, test_invalid_load_report |
 | `main()` | frontend/app.py | Streamlit tabs: Concierge (per-browser session id), Token health (KPIs, breakage, health), Fraud alerts (+ anomaly report), Ops (per-route table, counters, resources, LLM mode); pure HTTP client | test_frontend_parses + AppTest smoke |
+
+## Web UI (frontend/web/app.js)
+
+| Function | What it does | Used by |
+|---|---|---|
+| `loadDirectory()` / `renderRegion(region)` | Load the public resort directory from D1 and display collection counts and the properties in one region. | Portal landing page |
+| `entryFields()` / `signIn()` / `signOut()` | Show the selected role fields and reset transient session and conversation state on sign-out. | Portal entry form and account menu |
+| `showView(key, moveFocus)` | Sets role-based navigation and prevents an older asynchronous response from replacing the active view. | Role entry and navigation |
+| `api(path, options)` | Fetches same-origin JSON with a deadline, error mapping and per-endpoint client timing. | All API-driven views |
+| `concierge()` / `ask(question)` / `replyMarkup(reply)` | Submit a member question with its session ID and render answers, citations, tool facts and the request trace. | Concierge |
+| `tokens()` / `fraud()` / `anomalyReport(target)` | Render token analytics, daily evidence and the report-only anomaly comparison. | Token health and Fraud alerts |
+| `forecast()` | Loads the selected resort forecast, outlook, actions, backtest and quality report from D1. | Forecast |
+| `measureLoad()` / `recordedAudit()` / `importAudit(file)` | Read browser navigation metrics and validate recorded or imported Lighthouse scores against the page. | Frontend performance |
+| `budgetTable()` / `refreshOps(epoch)` | Compare browser measurements with budgets and refresh API telemetry for the active view. | Ops metrics |
+| `loadTests()` / `loadRun(run)` | Present saved ramps, per-level SLOs, throughput and latency for the benchmark runs. | Load test |
 
 ## Release gate (evaluation/test_gate.py)
 | Test | Checks against thresholds.yaml |
@@ -92,7 +124,7 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `test_safety` | canary leaks, superseded rule served, isolation violations = 0 |
 | `test_cost_controls` | pure lookups 0 LLM calls; at most 2 per case |
 | `test_token_ledger_and_fraud` | balances = float; fraud precision@10 and tuned recall from the delivered nightly queues, matched on case date (held-out reported only) |
-| `dev_runs` fixture (dev_cases.json D01-D14) | Report-only generalisation cases; printed, never gated, so thresholds cannot be tuned to them |
+| `dev_runs` fixture (dev_cases.json D01-D14) | Report-only generalisation cases for status and required facts |
 
 ## Performance gate (evaluation/benchmark.py, evaluation/test_performance.py)
 | Function / test | What it does |
@@ -100,4 +132,35 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `run_in_process(path, repeats)` | Concierge per request class + cold analytics batch on a fresh database; p50/p95, LLM calls, prompt tokens |
 | `run_http(path, latency_ms)` | Starts the API with a simulated provider latency and drives mixed traffic; per-route p95 and errors (`make perf-http`) |
 | `budget_rows(report)` / `print_report()` | Compares results with perf_budgets.yaml; writes perf_report.json for CI |
-| `test_performance_budgets` | Fails on prompt > 2000 tokens, in-process p95 > 300 ms, cold batch > 30 s or any HTTP error |
+| `test_performance_budgets` | Fails on prompt > 2000 tokens, in-process p95 > 300 ms or cold batch > 30 s. The standalone HTTP benchmark gates HTTP errors |
+
+## Load harness (evaluation/load_test.py)
+
+| Function | What it does | Tested by |
+|---|---|---|
+| `percentiles(values)` | Returns nearest-rank p50, p95 and p99 from one sort. | test_nearest_rank_percentiles |
+| `summarize(records, concurrency, wall_s)` | Aggregates one level's attempts, RPS, latencies, outcomes, errors and model usage. | test_level_summary_and_report |
+| `evaluate_slo(level, targets)` | Compares each measured value with its inclusive target and records a verdict. | test_slo_summary_and_stop_rule |
+| `stop_ramp(levels)` | Stops after two consecutive levels breach an SLO. | test_slo_summary_and_stop_rule |
+| `ramp_summary(levels, targets)` | Reports maximum passing concurrency and throughput, first breaches and the throughput knee. | test_slo_summary_and_stop_rule |
+| `run_load(base_url, questions, levels, timeout, targets)` | Runs client requests concurrently within each level and captures API and analytics measurements. | test_ramp_cycles_questions_and_stops |
+| `write_report(path, run)` | Publishes JSON atomically and replaces the run with the matching label. | test_level_summary_and_report |
+
+## D1 occupancy and revenue forecasting (app/forecast/)
+Batch training writes a versioned bundle under `private_data/forecast` by default. Set `GRI_FORECAST_ARTIFACTS` to select another root. Requests read the published bundle.
+
+| Function | File | What it does | Tested by |
+|---|---|---|---|
+| `as_of()` · `paths()` · `serving_bundle()` · `load_config()` | config.py | Platform clock and DB path; resolves the published bundle through `current.json` (full) or `smoke.json` (fast) | tests/forecast/test_api.py |
+| `load_catalog` · `build_resorts` · `simulate_resort` · `admit_bookings` · `generate` | generate.py | Reads D2 resort identities read-only, then simulates bookings in memory; rooms free up on cancellation | test_generator.py |
+| `clean` | data_synthetic.py | Profiles and cleans the simulated bookings; excludes impossible creation dates; logs each check | test_generator.py |
+| `build_grid` · `feature_rows` · `build_features` | features.py | Resort-day grid with lead time, on-the-books, holidays, seasonality; closures enter only once announced | test_features.py, test_leakage.py |
+| `fit_lgbm` · `sarimax_forecast` · `postprocess` | models.py | LightGBM (full, no-OTB, residual), SARIMAX and pickup candidates; clips to capacity | test_leakage.py |
+| `backtest_origins` · `run` · `summarize` · `residual_intervals` | backtest.py | Rolling-origin backtest; selection origins end before scoring origins; p10/p90 bands from residuals | test_leakage.py |
+| `validation_origins` · `tune.run` | tune.py | Hyper-parameter search on dates before the backtest | test_leakage.py |
+| `run_track` · `final_forecast` · `valid_forecast` · `gate_check` · `run` | pipeline.py | Builds, gates and atomically publishes a candidate bundle (`--fast` = 10 resorts, no SARIMAX) | evaluation/test_forecast_gate.py |
+| `data_fingerprint` · `new_version` · `save` | registry.py | Version id from inputs and time; saves boosters and metadata | test_forecast_gate.py |
+| `weekly_view` · `recommend` · `resort_summary` | recommend.py | Pricing, inventory, staffing and risk actions with evidence and owner | test_metrics_and_rules.py |
+| `wape` · `mae` · `rmse` · `mape` · `bias` · `band_of` · `score` | metrics.py | Forecast error measures by horizon band (1-30, 31-60, 61-90) | test_metrics_and_rules.py |
+| `GET /forecast/health` · `/resorts` · `/occupancy/{resort_id}` · `/recommendations` · `/backtest` · `/data-quality` | api.py | Read-only routes over the published bundle; cached per version and file mtime | test_api.py |
+| `render_forecast(client)` | frontend/pages/d1_forecast.py | Streamlit page over HTTP (`API_URL`), no project imports | test_api.py |

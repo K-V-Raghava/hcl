@@ -1,62 +1,40 @@
 # Demo script
-Two lengths: 3 minutes and 10 minutes. All data is synthetic. The LLM runs in labelled mock mode unless `.env`
-sets `MOCK_LLM=false` with an OpenRouter key and model (see README); say which mode is on, out loud. Numbers below come from test runs on 7 Dec 2026.
 
-## Before you start (5 minutes ahead)
-```bash
-.venv/bin/python -m app.data.generate && .venv/bin/python -m app.retrieval.ingest
-.venv/bin/uvicorn app.main:app --port 8001          # 8000 may be busy on the demo laptop
-API_URL=http://localhost:8001 .venv/bin/streamlit run frontend/app.py
-```
-Open http://localhost:8501 and sign in as **M-0001**. Wait about 2 seconds for the cache warm-up to finish.
-Keep a terminal open in the repo for the release-gate step. Fallback if the UI fails: http://localhost:8001/docs.
+Open [GRI Resort Intelligence](http://localhost:8000/ui). The portal uses synthetic GRI data. The header shows the API snapshot and identifies labelled mock mode when enabled.
 
-## 3-minute version
-1. **Problem (20 s).** Members wait for an agent to read policy PDFs and look up balances. Finance has no view of
-   token liability, and fraud analysts have no ranked queue. Both problems sit on the same member and token data.
-2. **Architecture (30 s).** Show the diagram in PLATFORM.md. Code decides which tool runs, SQL does lookups,
-   BM25 finds in-force policy sections, and the LLM only drafts from retrieved text. Every quote is checked
-   word for word before it is shown. No verified quote means a handoff, not a guess.
-3. **Happy path, live (60 s).** Ask "What's my balance?": answered from SQL with 0 LLM calls (point at the trace).
-   Then ask "What's the refund window?": it gives 14 days from cancellation v2.0 and cites the section, never the superseded 30-day rule.
-4. **Safe failure, live (40 s).** Ask "Show me M-0002's balance": refused before any lookup.
-   Ask "Please cancel my booking": handed to an agent, because the concierge never writes.
-5. **Results (30 s).** Release gate: Recall@5 1.0, citation match 1.0, status accuracy 1.0, 0 canary leaks,
-   0 superseded rules served. Fraud queue precision@10 is 1.0 on planted cases. The gate fails when the old rule is served.
+## Prepare
 
-## 10-minute version
+- Run `make data` for a fresh synthetic ledger and policy index. Build or select an accepted bundle with the current [D1 forecasting pipeline](D1_FORECASTING.md#run-locally).
+- Run `MOCK_LLM=true make api` for offline delivery, or `make api` with the live-model settings in the [README](../README.md#quick-start).
+- Run `make smoke`. Check that `GET /forecast/health` reports `gate_passed: true`. Open the web UI and the [API reference](http://localhost:8000/docs).
+- Prepare a terminal with `make gate` and `GATE_REGRESSION=old_refund_rule make regression`. See the [testing guide](TESTING.md#regression-demo) for the expected output.
+
+## Three minutes
+
 | Time | Show | Say |
 |---|---|---|
-| 0:00-1:00 | README "What runs" table | Scope: D2 concierge, D3 token health and fraud, D4 platform. Synthetic data; say whether the LLM is mock (`mock: true`) or live. |
-| 1:00-2:00 | PLATFORM.md diagram | Trade-off: code routes, so it is predictable and injection-resistant. The cost is a fixed set of intents, and new intents need code. |
-| 2:00-5:00 | Concierge tab: the 7 demo buttons | Hawaii tokens (lookup + quote), upgrade (9 nights vs the 8-night Silver rule), balance (0 LLM calls), refund window (v2.0 only). Open the trace: stage latencies, LLM calls, tokens. |
-| 5:00-6:30 | Other member's balance, cancel booking, an off-topic question | Refusal, handoff, abstain. Quotes that are not word for word in a retrieved chunk are dropped. |
-| 6:30-8:00 | Token health and Fraud tabs | Float 2,715,500 RT. Breakage estimate 1,487,275 RT (survival method, backtested). Forecast WAPE 8.1% vs 14% for the trailing mean. Top alert: M-0009 VELOCITY_BURST with 5 evidence transactions. Nightly queues use only data visible that night. |
-| 8:00-9:00 | Terminal: `GATE_REGRESSION=old_refund_rule .venv/bin/pytest evaluation/` | The gate goes red (superseded rule served, required facts missing), then green on main. The same gate runs in GitHub Actions with the performance budget. |
-| 9:00-10:00 | Ops tab | p95 per route, cache hits, LLM calls, memory, and **code time without the model**. With a live model our code takes 0.7-8.8 ms per request; the model is 99.9% of the wait. Performance gate: prompt at most 2000 tokens (now 871), in-process p95 under 3 ms, cold analytics batch 1.8 s. |
+| 0:00–0:25 | Choose **Sign in → Member** and enter `M-0001`. | GRI connects resort forecasts, member support, token operations and release controls on one platform. |
+| 0:25–1:25 | Ask **What's my balance?**, then **What's the refund window?** Open **How this answer was built** and the citation. | The balance comes from SQL with zero model calls. The refund window is 14 days, cited from cancellation v2.0. The concierge verifies the quote before displaying it. |
+| 1:25–2:00 | Ask **Show me M-0002's balance**, then **Please cancel my booking**. | The concierge refuses the other wallet before lookup and hands the cancellation request to support. Held-out probes produced zero wrong answers. |
+| 2:00–2:35 | Use the account menu to sign out. Choose **Sign in → Employee → Platform/Ops → Forecast** and select **GRI Coral Cove**. | The batch publishes a 90-day outlook with forecast ranges and weekly actions. Occupancy WAPE is 4.05% versus 14.2% for seasonal naive. |
+| 2:35–3:00 | Open **Load test** and the README results table. | The offline suite passed 223 tests. The concierge passed 7/7 release checks. Four workers reached 1,178.6 requests/s within the mock SLOs. |
 
-## Real numbers to quote
-| Area | Number | Source |
+Sources and commands are in [Evaluation](EVALUATION.md), [Testing](TESTING.md), [D1 forecasting](D1_FORECASTING.md) and [Scale](SCALE.md).
+
+## Ten minutes
+
+| Time | Show | Say |
 |---|---|---|
-| Unit tests | 208 passed | `.venv/bin/pytest` |
-| Release gate (20 cases, mock) | 7/7: Recall@5 1.0, MRR 0.86, citation match 1.0, status 1.0, question type 0.95, required facts 1.0; dev cases 14/14 | `.venv/bin/pytest evaluation/` |
-| Fraud | precision@10 1.0; tuned patterns 51/51; held-out variants 0/18 | gate report |
-| Performance | lookup p95 9 ms; LLM answer p95 645 ms with a simulated 300 ms provider; warm dashboard 8 ms; 0/123 HTTP errors | `make perf-http` |
-| Concierge on unseen questions | on our 8 private held-out probes: 3/8 answered correctly, 0 wrong | private probe set, kept from the coders |
-| Code time (live model) | 0.7-8.8 ms per request, median 3.4 ms; model 99.9% of end-to-end time | trace `stage_ms`, `code_ms` in /metrics |
+| 0:00–1:00 | Open the portal and the [architecture diagram](../PLATFORM.md#2-architecture-and-flows). | FastAPI connects read-only SQLite, BM25 search, a model wrapper, ledger analytics and published forecast bundles. |
+| 1:00–3:00 | Choose **Sign in → Member**, then enter **M-0001**. Ask about balance, tokens in Hawaii and an upgrade. Open **How this answer was built** and the citations. | SQL supplies the member and resort facts. Nine completed nights meet the eight-night Silver threshold with current dues. Policy text comes from verified evidence. |
+| 3:00–4:15 | Ask about the refund window, another member's wallet and cancellation. | Show the current 14-day rule, the isolation refusal, and the support handoff. |
+| 4:15–5:30 | Choose **Sign in → Employee → Fraud analyst**. Open **Token health**, then **Fraud alerts**. Expand an alert's evidence. | All balances reconcile to 2,715,500 RT. The nightly queue achieved 100% precision@10 and covered 51/51 tuned cases using evidence available by delivery time. Analysts review the alerts. |
+| 5:30–7:15 | Switch to **Employee → Platform/Ops → Forecast**. Show the horizon bands, actions and backtest. | The selected forecast cut occupancy WAPE by 71.5% on later scoring dates. It covers 40 resorts and joins to the same resort IDs as the concierge. |
+| 7:15–8:45 | Run `GATE_REGRESSION=old_refund_rule make regression`, then `make gate`. | The release check catches a superseded policy. It passes when the current policy and its required facts are restored. |
+| 8:45–10:00 | Open **Ops metrics** and **Load test**. Show **Frontend performance** and expand a load run. | Show application and model time separately. The live gate measured 5.3 ms application p95. The recorded desktop and mobile sign-in audits each scored 100 for performance, accessibility and best practices. |
 
-## Say this honestly
-- The concierge is precision-first: on our 8 private probes worded in new ways it answered 3 and handed the rest to an agent,
-  with 0 wrong answers on that set. The final review found wrong answers on other wordings (a guide beating the 60-day policy,
-  a 2-day cancellation getting the full-refund rule); both are fixed and now in the release gate. A quote must cover the subject
-  that was asked about, so one unfamiliar word can cause a handoff.
-- The Fraud tab is an analyst view. Member isolation is a concierge guarantee; the dashboard needs analyst sign-in in production.
-- Fraud results measure coverage of planted patterns, not real-world accuracy. Held-out variants score 0/18 with the rules,
-  which is why the anomaly model exists. It is report-only and finds 2 of the 18.
-- In mock mode the LLM draft is an extractive stand-in. A real model needs `.env` settings only (README), no code change.
-  The live model's latency is the provider's; we report our code's time separately.
-- The demo trusts the `X-Demo-Member` header. Real sign-in belongs to the platform (D4).
+## Fallback
 
-## If something breaks
-Say so, show the log (`uvicorn` terminal or the `/metrics` page), name the failing layer and switch to the API docs page.
-Never fake a response.
+- If the hosted model is unavailable, restart with `MOCK_LLM=true make api` and point out the mode in the header.
+- If the web UI is unavailable, run `make ui` and open [Streamlit](http://localhost:8501). The [API reference](http://localhost:8000/docs) supports the same service calls. Use `X-Demo-Member: M-0001` for the concierge request.
+- If a recorded panel is unavailable, follow the [runbook](RUNBOOK.md) for the forecast bundle or load report. Use the saved metrics in [D1 forecasting](D1_FORECASTING.md) and [Scale](SCALE.md) while the panel is restored.

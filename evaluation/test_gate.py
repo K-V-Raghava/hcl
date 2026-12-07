@@ -1,4 +1,4 @@
-"""Release gate: runs the 18 frozen concierge cases and the fraud checks, compares them with thresholds.yaml.
+"""Release gate: runs the 20 frozen concierge cases and the fraud checks, compares them with thresholds.yaml.
 `pytest evaluation/` fails the build on any breach; GATE_REGRESSION=old_refund_rule demonstrates a blocked release."""
 from __future__ import annotations
 

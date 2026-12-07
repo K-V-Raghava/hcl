@@ -1,5 +1,5 @@
 """Shared data contracts (Pydantic) for the API, the concierge and token analytics.
-Frozen for parallel work: change only with Raghava's okay and tell the squad."""
+Frozen contracts: every module builds against these, so changes need a team review."""
 from __future__ import annotations
 
 from datetime import date

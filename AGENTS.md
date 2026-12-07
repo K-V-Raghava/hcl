@@ -23,7 +23,7 @@ frontend/, tests/, evaluation/, data/docs/. Design: DESIGN.md. Research: RESEARC
 - Don't push, delete files, force-push or run risky commands without asking.
 - No AI attribution anywhere: no Co-Authored-By lines for any AI tool, no "Generated with"
   lines, no tool or session links in commits, PRs, comments or docs.
-- Subagents: edit only the files your brief lists; never delete, commit or push; run your
+- Parallel contributors: edit only the files your brief lists; never delete, commit or push; run your
   tests and report each one as passed, failed or not run, with the real output.
 
 ## Engineering standards
@@ -63,4 +63,4 @@ frontend/, tests/, evaluation/, data/docs/. Design: DESIGN.md. Research: RESEARC
 - **LLM:** only `app.agent.llm_client.complete_json(system, user, schema, mock)`. Never call a provider directly.
 - **Tracing:** request code uses `app.observability.Tracer` (`with tracer.stage("search"): ...`).
 - **Tests:** `tests/test_<area>.py`; must pass offline with `MOCK_LLM=true`; build databases in `tmp_path`, never touch `data/gri.db`.
-- **Ports:** API 8000, Streamlit 8501; subagents use 8001 and up.
+- **Ports:** API 8000, Streamlit 8501; parallel contributors use 8001 and up.

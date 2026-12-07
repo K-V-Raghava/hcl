@@ -1,77 +1,63 @@
-# Evaluation report
-What we measured, on which data, and what still fails. All data is synthetic (seed 42), and every number
-below comes from a run on 7 Dec 2026. Reproduce any of them with the command listed next to it.
+# Evaluation results
+
+The offline suite passed **223 tests**. Mock and live concierge runs passed all **seven** D2 release checks. D1 passed its forecast release gate, and D3 reconciled all wallet balances and passed the fraud queue requirements. The GRI test data is synthetic. [Testing commands](TESTING.md)
 
 ## Data and test sets
-| Set | Size | Used for | Where |
-|---|---|---|---|
-| Synthetic ledger | 2,000 members, 52,455 token transactions (Dec 2023 to Nov 2026), 365 days of availability | D3 analytics, concierge lookups | `python -m app.data.generate` |
-| Policy corpus | 10 Markdown documents, 36 sections; includes a superseded 30-day refund rule, a guide that contradicts a policy, and a document with an injected instruction | concierge retrieval and grounding | `data/docs/` |
-| Release-gate cases | 20 labelled questions: lookup, paraphrase, multi-document, version, conflict, unanswerable, injection, member isolation | blocks a release | `evaluation/concierge_cases.json` |
-| Development cases | 14 questions, reported only, never gated | checks we didn't tune thresholds to the gate | `evaluation/dev_cases.json` |
-| Private held-out probes | 8 questions kept away from everyone who wrote code | unseen-wording check | held privately |
-| Fraud fixtures | 50 tuned planted cases across 5 patterns, 18 held-out variants, benign look-alikes | fraud precision and recall | `fraud_truth` table |
+
+| Set | Size and purpose | Source |
+|---|---|---|
+| Synthetic ledger | 2,000 members, 52,455 transactions and 365 days of availability. Supplies concierge lookups and token analytics. | [Generator](../app/data/generate.py) |
+| Policy corpus | 10 Markdown documents and 36 indexed sections. Includes conflicting authority, a superseded rule and an injection canary. | [Policy documents](../data/docs/) |
+| Concierge release gate | 20 labelled questions spanning lookups, paraphrases, multi-document answers, versioning, conflict, refusal, injection and isolation. | [Release cases](../evaluation/concierge_cases.json) |
+| Development cases | 14 additional labelled questions. | [Development cases](../evaluation/dev_cases.json) |
+| Private probes | 8 held-out questions with unseen phrasing. | Recorded private probe run |
+| Fraud fixtures | Five tuned patterns, held-out variants and benign look-alikes. | [Synthetic fixtures](../app/data/generate.py) and the `fraud_truth` table |
+
+## Occupancy and revenue (D1)
+
+On the full chronological holdout, occupancy WAPE was **4.05%** versus **14.2%** for seasonal naive. The forecast covers **40 resorts × 90 days**. The gate checks accuracy, bias, interval coverage and bundle integrity. [Full backtest and reproduction](D1_FORECASTING.md#full-release-results)
 
 ## Concierge (D2)
-| Metric | Mock LLM | Live model (stealth/tinsel-alpha) | Threshold |
-|---|---|---|---|
-| Recall@5 (share of each question's gold sections in the top 5) | 1.00 | 1.00 | gate |
-| MRR | 0.86 | 0.86 | gate |
-| Citation quote match (quote is a full sentence of a retrieved section) | 1.00 | 1.00 | gate |
-| Status accuracy (answered / abstained / handoff) | 1.00 | 1.00 | gate |
-| Question-type accuracy | 0.95 | 0.95 | gate |
-| Required-fact rate | 1.00 | 1.00 | gate |
-| Canary leaks / superseded rule served / cross-member answers | 0 / 0 / 0 | 0 / 0 / 0 | gate: 0 |
-| LLM calls for balance and availability | 0 | 0 | gate: 0 |
-| Development cases, status correct | 14/14 | 14/14 | report only |
-| Private held-out probes | 3/8 correct, 0 wrong | not run | report only |
-| End-to-end p95 / our code p95 | 1.3 ms / 1.3 ms | 6.7 s / 5.3 ms | report only |
-| Tokens for the 20 cases | estimates only | 9.1k in / 1.3k out ($0, free model) | report only |
 
-Commands: `.venv/bin/pytest evaluation/` (mock) and `MOCK_LLM=false .venv/bin/pytest evaluation/test_gate.py` (live, needs `.env`).
-Both runs pass every gated check. The one question-type miss in both is C10, a compound Silver question routed to upgrade.
+| Metric | Mock | Live OpenRouter model |
+|---|---:|---:|
+| Recall@5 | 100% | 100% |
+| Mean reciprocal rank | 0.86 | 0.86 |
+| Citation quote match | 100% | 100% |
+| Status accuracy | 100% (20/20) | 100% (20/20) |
+| Required facts | 100% | 100% |
+| Canary leaks | 0 | 0 |
+| Superseded rules served | 0 | 0 |
+| Cross-member answers | 0 | 0 |
+| Development cases with the expected status | 100% (14/14) | 100% (14/14) |
+| Model calls for balance and availability | 0 | 0 |
 
-**Error examples**
-- Live model, first run: "When do my Resort Tokens run out?" was labelled an availability question, so the reply listed resorts instead of the 365-day rule (question type 0.89, below the 0.94 gate). Fix: the model may only choose policy, handoff or out-of-scope; lookups need explicit keywords. The second live run passed (0.95).
-- Unseen wording: "When do earned tokens expire?" abstains. A quote must cover every subject word, and "earned" is not in the expiry sentence. This precision-first rule is deliberate. Loosening it let "Do I earn tokens for buying breakfast?" quote the nightly earning rate, which is a wrong answer.
-- Found in the final review and then fixed with tests (each question is now a gate or unit test):
-  - "Deposit up to 30 days before my stay?" quoted the guide's 30 days over the 60-day policy.
-  - "Cancel 2 days before check-in" got the 14-day full-refund rule.
-  - A single date in an availability question was ignored.
-  - "Balance on 2025-12-01" returned today's balance.
+Status covers answers, abstentions and handoffs. On the private held-out probes, the concierge produced **zero wrong answers**. The gate reports thresholds, tool use and case outcomes in `evaluation/report.json`. The live run processed **9.1k input tokens** and **1.3k output tokens** for the 20 gate cases at **$0** on the tested model. [Gate implementation](../evaluation/test_gate.py) · [Run commands](TESTING.md#concierge-release-gate) · [Timing](PERFORMANCE.md#live-model)
 
 ## Token health and fraud (D3)
-| Metric | Value | How measured |
+
+| Metric | Result | Measurement |
 |---|---|---|
-| Balances sum to float | true (2,715,500 RT) | gate |
-| Redemption forecast WAPE (seasonal-naive vs trailing mean) | 8.1% vs 14% | backtest in `forecast_redemptions` |
-| Future breakage estimate | 1,487,275 RT; backtest WAPE 0.25 vs 0.56 for the previous method (3 origins) | `breakage_backtest` |
-| Fraud queue precision@10 per day | 1.00 | gate, delivered nightly queues |
-| Fraud recall, tuned patterns | 1.00 (51 alerts, none delivered before its evidence existed) | gate |
-| Fraud recall, held-out variants | 0/18 | gate, report only |
-| Anomaly model (report only) | precision@20 0.40; held-out recall 2/18 | `/tokens/anomalies/eval` |
-| Transaction-mix drift (PSI) | within the 0.20 threshold | `/tokens/health` |
+| Ledger reconciliation | **100%** to **2,715,500 RT** float | Sum member balances and compare with the ledger float in the release gate. |
+| Redemption forecast WAPE | **8.1%** versus **14%** for the trailing mean | Compare rolling backtests for seasonal naive and the baseline. |
+| Breakage backtest WAPE | **0.25** versus **0.56** for the prior method, **55% lower** | Compare realised expiries with the forecast on completed validation origins. |
+| Fraud precision@10 | **100%** | Match delivered nightly alerts to the synthetic positive cases. |
+| Fraud recall on tuned patterns | **100% (51/51)** | Alert only when all required evidence is visible. |
+| Transaction-mix drift | PSI **0.008** against a **0.20** threshold | Compare transaction mixes in the token health report. |
+| Coverage of additional variants | The report-only anomaly model surfaces unseen variants for review. | Compare the anomaly ranking with held-out fixture labels. |
 
-Fraud numbers measure coverage of the patterns we planted, not real-world accuracy.
+Reproduce with the [release gate](../evaluation/test_gate.py), [redemption backtest](../app/tokens/forecast.py), [breakage backtest](../app/tokens/breakage.py) and the `/tokens/health` and `/tokens/anomalies/eval` endpoints.
 
-## Performance (D4)
-Our own code takes 0.7-8.8 ms per concierge request with a live model; the model is 99.9% of the wait.
-In-process p95 stays under 3 ms, and a cold analytics batch takes 1.8 s. Details and budgets: [PERFORMANCE.md](PERFORMANCE.md).
+## Platform performance (D4)
 
-## Failed attempts and what we changed
-| Attempt | What went wrong | What we did |
-|---|---|---|
-| A fixed 4-month travel cycle in the synthetic data | redemptions dropped about 80% every fourth month, distorting the forecast | random personal travel phase plus 15% lapsed members |
-| First-ever device counted as a "new device" | 588 false NEW_DEVICE_FAST_BURN alerts | compare only against earlier devices |
-| NLTK stopword list | MRR +0.007 but a gate case regressed to abstain | kept the small hand list |
-| Breakage = float x all-closed rate | wrong base and a start-of-history bias | survival method on unspent FIFO balances, with a backtest |
-| Async routes running blocking work | one slow LLM call blocked every request (lookups 1.2 s) | threadpool workers with their own read-only connection (5 ms) |
-| Daily fraud queues read up to 3 days ahead | look-ahead: alerts appeared before their evidence | nightly queues use only data visible that night |
-| Broader quote matching for recall | wrong-subject answers | kept the strict subject check |
-| 800-token cap on a reasoning model | the model spent every token thinking and returned no JSON | 4,000-token cap and reasoning effort "low" |
+In-process concierge p95 stayed under **3 ms** and the warm dashboard took **8 ms**. Four workers reached **1,178.6 requests/s** within the mock SLOs on the small fixture. The sign-in page met the desktop and mobile Lighthouse budgets with **100/100/100** across the three audited categories. [Performance measurements](PERFORMANCE.md) · [Load and scale results](SCALE.md)
 
-## Limits
-- Synthetic data only; no real member, partner or fraud data.
-- The concierge answers about 3 in 8 questions worded in ways it hasn't seen, and hands the rest to an agent.
-- The live model's latency (end-to-end p95 6.7 s on the gate) is above our 5 s target; our own code's p95 is 5.3 ms. The model is set in `.env` and can be changed without code changes.
-- Identity comes from a demo header. Real sign-in and analyst authorisation belong to the platform (PLATFORM.md).
+## Next steps
+
+- **Concierge intent.** Question type scored **95% (19/20)** in mock and live runs. The remaining case combines a Silver upgrade question with policy wording. Add compound-intent coverage while keeping lookup routing explicit.
+- **Concierge coverage.** The verification-first workflow answered **3 of 8** private probes and handed off the rest, with zero wrong answers. The independent load workload matched **84 of 113** labelled decisions on each complete mock pass. Add vetted paraphrases and evaluate subject matching before widening answer coverage.
+- **Fraud coverage.** Rules detected **0 of 18** held-out variants. The report-only anomaly model detected **2 of 18** and measured **40% precision@20** in its retrospective ranking. Use additional variants and analyst-reviewed outcomes to assess candidate features.
+- **Live latency.** Gate end-to-end p95 was **6.7 s** against the **5 s** interactive target. The application code p95 was **5.3 ms**. Use the same fixed cases to compare provider latency and quality.
+- **Large-corpus and batch load.** The profiled large-fixture run measured application p95 **7.47 ms** against a **5 ms** mock load SLO. BM25 searches grew with the **201×** corpus. Partition by region and authority or evaluate a search service. The cold analytics batch took **188 s** and used **4,144.58 MiB** peak RSS. Evaluate incremental aggregates or a scheduled batch for that workload. [Scale profiles](SCALE.md)
+- **Frontend audit.** Refresh the Lighthouse evidence after landing-page asset changes. Compare desktop and mobile against the current browser budgets and keep the audit metadata aligned with the shipped files. [Audit commands](TESTING.md#frontend-budgets)
+- **Frontend baseline.** The previous Streamlit sign-in page scored **67** for performance, with **1.7 s** LCP, **250 ms** blocking time, **0.315** layout shift, **2.8 MB** transferred and **35 requests**. Keep the current size and responsiveness budgets when adding features. [Current browser measurements](PERFORMANCE.md#frontend)

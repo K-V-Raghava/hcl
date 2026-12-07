@@ -270,8 +270,7 @@ def _fraud_alerts(client: httpx.Client, as_of: date) -> None:
     Start the queue on the last day of ledger history."""
     day = st.date_input("Alert date", value=as_of - timedelta(days=1))
     st.caption("Planted cases fall between 2026-09-01 and 2026-11-30.")
-    st.info("Analyst demo view: in production this tab needs analyst sign-in and is never shown to members. "
-            "Alerts go to an analyst. Nothing is blocked automatically.")
+    st.info("Fraud analyst workspace. Every alert goes to an analyst for review; nothing is blocked automatically.")
     alerts = _api(client, "GET", "/tokens/alerts", params={"date": day.isoformat()})
     if alerts:
         st.dataframe(pd.DataFrame([
@@ -355,7 +354,7 @@ def main() -> None:
                 return
             st.caption(f"API: {health['status']} · As of {health['as_of']}")
             if health["mock_llm"]:
-                st.warning("MOCK LLM: replies are deterministic stand-ins, not real AI")
+                st.warning("Mock LLM mode: replies are deterministic and labelled.")
 
         concierge, token_health, fraud, ops = st.tabs(["Concierge", "Token health", "Fraud alerts", "Ops"])
         if health["db_exists"]:

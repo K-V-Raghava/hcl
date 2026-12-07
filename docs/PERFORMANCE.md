@@ -1,44 +1,59 @@
-# Performance
+# Performance and budgets
 
-Measured locally on 7 Dec 2026 with a fresh seed-42 synthetic DB (52,455 ledger rows, 36 chunks), five repeats per frozen case, and one HTTP run of 104 mixed requests at concurrency 8. HTTP values use a **simulated 300 ms mock provider delay**; they are not hosted-LLM measurements. Nearest-rank percentiles and small samples can vary between runs. The HTTP run starts with `WARM_CACHE=false`; nine analytics endpoints are requested sequentially for each dashboard load.
+Local application p95 was **under 3 ms** in process. The warm dashboard completed in **8 ms**, and the cold analytics batch took **1.8 s** on the seed-42 synthetic fixture. The largest estimated mock prompt was **871 tokens** against a **2,000-token** budget.
 
-| Goal | Target | Why it matters | How measured (tool, field) | Current value | Decision when breached |
-|---|---|---|---|---|---|
-| Prompt size | ≤ 2,000 tokens per call; gate | Bounds prompt cost and latency | benchmark, `in_process.concierge.max_prompt_tokens_per_call` | 871 estimated mock tokens, 80 calls (was 698 before per-part search for two-part questions) | Trim retrieved context before release |
-| Local lookup | p95 ≤ 300 ms; gate | Keeps deterministic requests responsive | benchmark, `classes.lookup.p95_ms` | 0.86 ms, n=15 | Inspect lookup and routing |
-| Local uncached policy | p95 ≤ 300 ms; gate | Catches local retrieval/verification regressions | benchmark, `classes.policy_uncached.p95_ms` | 2.24 ms, n=45 | Inspect stage timings |
-| Local refusal/handoff | p95 ≤ 300 ms; gate | Keeps safe responses responsive | benchmark, `classes.refusal_handoff.p95_ms` | 0.70 ms, n=15; frozen cases include refusals | Inspect routing and retrieval |
-| Analytics batch | ≤ 30 s; gate | Keeps batch work practical at this ledger size | benchmark, `analytics.total_ms`, fresh connection | 1,791.16 ms, one batch, 52,455 rows | Investigate slow functions and queries |
-| HTTP errors | 0; gate | Failed requests make the demo unreliable | benchmark, `http.errors` | 0/123 requests, simulated | Investigate failures before release |
-| HTTP lookup | p95 ≤ 300 ms; report only | Shows lookup latency under mixed load | benchmark, `http.classes.lookup.p95_ms` | 9.36 ms, n=12, simulated | Inspect SQL and queueing |
-| HTTP LLM answer | p95 ≤ 5,000 ms; report only | Shows interactive answer latency | benchmark, `http.classes.llm_answer.p95_ms` | 644.87 ms, n=21, simulated | Inspect provider latency and prompt size; measure a real provider |
-| Warm dashboard | ≤ 2,000 ms; report only | Repeat visits should be quick | benchmark, `http.dashboard.warm.total_ms` | 8.18 ms, nine endpoints, simulated | Inspect cache reuse |
-| First dashboard | Report only | Shows the first-visit cost | benchmark, `http.dashboard.cold.total_ms` | 1,363.25 ms, nine endpoints, simulated | Investigate slow endpoints |
-| Search / SQL / verification | Each ≤ 50 ms; report only | Identifies a slow local stage | benchmark, per-class `stage_p95_ms` | Uncached policy search 0.36 ms and verify 0.08 ms (n=45); lookup SQL 0.23 ms (n=15) | Inspect the slow stage |
-| LLM call budget | 0 lookup; ≤ 2 per case | Controls latency and cost | `pytest evaluation/`, `test_cost_controls` | Gate passed; lookup mean 0 calls, n=15 | Fix routing or prompt path |
-| Cost | Report configured prices only | Makes token economics visible | benchmark, `cost_per_question_usd`, `cost_per_1000_usd` | Price not configured; mock tokens are estimates | Configure prices and investigate high usage |
+## Application benchmarks
 
-## Live model run (stealth/tinsel-alpha via OpenRouter, 7 Dec 2026)
-We judge **our code's time** separately from the model's: `code_ms = total_ms - stage_ms["llm"]` (the LLM stage is the provider round trip and inference). It appears in `/metrics` (`code_ms` p50/p95), the gate report (`code_p95_ms`, `llm_p95_ms`) and the Ops tab.
+| Measure | Measured | Budget or target | Method |
+|---|---:|---:|---|
+| Prompt size per call | 871 tokens | ≤ 2,000 tokens | Maximum estimated mock prompt in the concierge matrix |
+| In-process lookup, uncached policy and handoff | p95 < 3 ms | p95 ≤ 300 ms per class | Repeated frozen cases with in-process tracing |
+| Cold analytics batch | 1.8 s | ≤ 30 s | Fresh connection on the synthetic ledger |
+| Warm dashboard | 8 ms | ≤ 2 s | Repeat the simulated HTTP dashboard reads |
+| Simulated HTTP errors | 0 | 0 | Mixed HTTP workload with the simulated provider |
+| Model calls for lookups | 0 | 0 | Check the frozen release cases and request traces |
 
-| Measure | Value | Source |
+`make perf` runs the in-process benchmark. `make perf-http` also measures HTTP with a **300 ms** simulated provider. Both write `evaluation/perf_report.json`. CI uploads it with `evaluation/report.json`. HTTP latency is reported as a target and HTTP errors are gated in the simulated run. [Budget definitions](../evaluation/perf_budgets.yaml) · [Benchmark runner](../evaluation/benchmark.py)
+
+## Live model
+
+Application code time is trace duration minus the model stage, which includes the provider round trip and inference. The API reports both in `/metrics`, and the gate reports `code_p95_ms` and `llm_p95_ms`.
+
+| Measure | Measured |
+|---|---:|
+| Application code per request in the live trace sample | 0.7–8.8 ms |
+| Application p95 on the live release gate | 5.3 ms |
+| End-to-end p95 on the live release gate | 6.7 s |
+| Model share of observed wait | About 99.9% |
+| Usage on the 20 gate cases | 9.1k input tokens, 1.3k output tokens, $0 |
+
+Use `MOCK_LLM=false .venv/bin/pytest -q evaluation/test_gate.py` with an OpenRouter-hosted model configured in `.env`. The recorded run passed all gated checks. The service estimates production cost from configured input and output prices. [Quality results](EVALUATION.md#concierge-d2)
+
+### Live capacity ramp
+
+The fresh-process-per-level run sent **1,060 live requests** and made **814 model calls** using an OpenRouter-hosted model. It recorded zero errors, timeouts and provider 429s. Throughput rose **34×**, from **0.28 requests/s** at concurrency 1 to **9.62 requests/s** at concurrency 64. Median latency stayed between **3.2 and 3.9 s**. Model time dominated the **10–13 s** end-to-end p95. Application p95 was **4.4–4.6 ms** at concurrency 1–2 and at most **6.1 ms** through concurrency 16. [Per-level results](SCALE.md#live-model-run) · [How to reproduce](TESTING.md#live-capacity-ramp)
+
+## Application optimizations
+
+| Change | Measured effect | Workload |
 |---|---|---|
-| Our code per request (6 demo questions, live) | 0.7-8.8 ms, median 3.4 ms | scratch `live_codetime.py`, trace `stage_ms` |
-| Model share of end-to-end time | 99.9% | same run |
-| Live release gate (20 cases, after fixes) | passed; end-to-end p95 6.7 s, **our code p95 5.3 ms**, model p95 6.7 s; 9.1k tokens in / 1.3k out; $0 (free model). First run (18 cases): p95 12.2 s | `MOCK_LLM=false pytest evaluation/test_gate.py`, report `code_p95_ms` / `llm_p95_ms` |
-| Code p95 in the mock gate | 1.2 ms | `evaluation/report.json`, `code_p95_ms` |
+| Move blocking route work to the threadpool with worker-owned read-only connections | Lookup time fell from **1.2 s** to **5 ms**. | Concurrent HTTP requests with a simulated model delay |
+| Reuse one ledger scan for the daily fraud queues | `alerts_by_day` fell from **12.66 s** to **0.37 s**. | Same date range and queue output |
+| Cache fully verified policy answers | Model calls fell from **106** to **57**, **46% fewer**. | Cold then warm single-worker passes of the **116-question** load workload |
+| Cache compiled resort and city patterns | Large-fixture availability lookup fell from **11.8 ms** to **1.4 ms**, about **8.5×** faster. | Availability profiling on the scaled resort catalog |
 
-Model latency is a provider choice (`LLM_MODEL` in `.env`), not code. The 5 s answer target is therefore judged on a faster model; our code stays under 10 ms.
+The load ramp records service time, client latency, throughput and errors at each concurrency level. The **955 MB** fixture isolates ledger and search scaling from live inference. [Load and scale measurements](SCALE.md) · [Reproduction](TESTING.md#load-ramp)
 
-Run `make perf` for the in-process gate, or `make perf-http` for that gate plus the simulated HTTP workload on port 8004. Both write `evaluation/perf_report.json`; CI uploads it together with the release-gate `evaluation/report.json`. Only gate rows determine a normal benchmark's pass/fail; HTTP target rows are report-only. The JSON includes p50/p95 and stage timings, per-request token means and maxima, individual-call prompt maxima, cold function timings, RSS, CPU, DB size, cache rates and HTTP route metrics. Costs are null unless both input and output prices are configured. `/metrics` provides `http`, `counters`, `cpu_s`, `peak_memory_mb`, `threads`, trace timings, token counts and cost; counters reset on restart. A missing policy cache or cache-hit sample is reported as unavailable.
+## Frontend
 
-Previously measured optimisations:
+The recorded Lighthouse **12.2.1** audit covers the audited web sign-in build. The page loaded all assets from the application origin.
 
-- Moving concierge work off the event loop: at eight concurrent users with a simulated 300 ms LLM, balance lookups fell from 1,230 ms to 5 ms, and throughput rose from 6.5 to 49 requests/s.
-- A single scan for daily fraud queues reduced a 91-day run from 12.66 s to 0.37 s with identical results.
-- Balance and availability templates use zero LLM calls; keyword routing runs before any LLM label.
-- BM25 heading weights improved MRR from 0.66 to 0.70.
-- Analytics caching per `AS_OF` previously measured 27–192 ms cold and about 1 ms warm.
-- The current policy-answer cache saved 0.59 ms at p50 in this in-process instant-mock run: 0.63 ms uncached versus 0.04 ms cached, 45 samples each. This does not include real provider latency.
+| Metric | Desktop | Mobile |
+|---|---:|---:|
+| Performance / accessibility / best practices | 100 / 100 / 100 | 100 / 100 / 100 |
+| First contentful paint | 0.3 s | 0.8 s |
+| Largest contentful paint | 0.3 s | 1.1 s |
+| Total blocking time | 0 ms | 0 ms |
+| Cumulative layout shift | 0 | 0 |
 
-Deliberately deferred: a covering balance index for a path previously measured at about 30 ms; horizontal workers at the measured demo load, since DESIGN §12 identifies LLM rate limits and cost as the first expected bottlenecks; and capacity claims from mock throughput, because mock answers do not incur real LLM time. LLM outage behaviour is not exercised by this benchmark.
+The measured first load transferred **25 KiB** across **6 requests**, with **zero external requests**. The web sign-in payload was about **112× lighter** than the Streamlit baseline. [Recorded category scores](../frontend/web/assets/signin-audit.json) · [Frontend budgets and repeatable audit](TESTING.md#frontend-budgets)

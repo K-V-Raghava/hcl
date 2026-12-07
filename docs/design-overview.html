@@ -99,19 +99,21 @@
 
   <div>
     <h2>GRI Resort Intelligence: design at a glance</h2>
-    <p class="lede">D2 Concierge + D3 Token Health on one synthetic database, run on the D4 platform design. Draft v3, not yet approved. Numbers are targets or assumptions unless stated.</p>
+    <p class="lede">Forecasting, concierge, token health and fraud share a synthetic catalog and a single FastAPI service.</p>
     <nav class="nav">
       <a href="#scope">Scope</a><a href="#arch">Architecture</a><a href="#pipes">Pipelines</a><a href="#data">Data model</a>
       <a href="#features">Features</a><a href="#stack">Stack</a><a href="#ops">Monitoring &amp; cost</a><a href="#scale">Scaling</a>
-      <a href="#plan">Build plan</a><a href="#decisions">Decisions</a>
+      <a href="#plan">Repository</a><a href="#decisions">Decisions</a>
     </nav>
   </div>
 
   <!-- SCOPE -->
   <section id="scope">
     <h2>Scope</h2>
-    <p class="lede">Three domains, one data model. D1 (occupancy forecasting) is out.</p>
-    <div class="grid3">
+    <p class="lede">One catalog connects resort planning, member support, token operations and platform controls.</p>
+    <div class="grid2">
+      <div class="card"><h4>D1 · Forecasting</h4>
+        <ul class="small"><li>Occupancy and cash room revenue for 40 resorts over 90 days</li><li>Daily ranges and proposed weekly actions</li><li>Versioned bundle checked before publication</li></ul></div>
       <div class="card d2"><h4>D2 · AI Vacation Concierge</h4>
         <ul class="small"><li>Policy answers with an exact quote and citation</li><li>Balance, upgrade, availability from SQL lookups</li><li>Abstains or hands off when unsure; read-only</li></ul></div>
       <div class="card d3"><h4>D3 · Token Health &amp; Fraud</h4>
@@ -119,26 +121,25 @@
       <div class="card d4"><h4>D4 · Enterprise AI Platform</h4>
         <ul class="small"><li>PLATFORM.md: one diagram tracing D2 and D3</li><li>Governance, security, multi-region, FinOps</li><li>Release gate in CI that blocks regressions</li></ul></div>
     </div>
-    <h3>Not building today</h3>
-    <p class="small muted">D1 forecasting · bookings, transfers or cancellations by the concierge · real login · multi-agent · fine-tuning · rerankers · PDF/OCR · real cloud deployment of D4 · token-lot tables · partner settlements</p>
+    <p class="small muted">Role-based views cover members, support agents, fraud analysts and platform operators. Production sign-in uses Microsoft Entra ID and server-side RBAC in the target design.</p>
   </section>
 
   <!-- ARCHITECTURE -->
   <section id="arch">
     <h2>Architecture</h2>
-    <p class="lede">Request path top to bottom; offline jobs at the bottom; the LLM sits outside our system.</p>
+    <p class="lede">The D2 and D3 request paths read SQLite. D1 training reads the same resort catalog and publishes a versioned bundle for the API.</p>
     <div class="box">
-    <svg class="arch" viewBox="0 0 712 620" role="img" aria-label="Architecture: Streamlit UI calls FastAPI, which calls the concierge and token analytics; both read SQLite; the concierge calls an external LLM; offline jobs build the database.">
+    <svg class="arch" viewBox="0 0 712 620" role="img" aria-label="The web portal calls FastAPI. Concierge and token analytics read SQLite. The concierge can call a hosted model. Offline jobs build the database and policy index.">
       <defs>
         <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
       </defs>
       <!-- row 1 -->
-      <g class="n"><rect x="16" y="16" width="200" height="56" rx="8"/><text class="tt" x="116" y="40" text-anchor="middle">Streamlit UI</text><text class="ts" x="116" y="58" text-anchor="middle">demo sign-in · 2 tabs</text></g>
+      <g class="n"><rect x="16" y="16" width="200" height="56" rx="8"/><text class="tt" x="116" y="40" text-anchor="middle">Web portal</text><text class="ts" x="116" y="58" text-anchor="middle">role-based views</text></g>
       <g class="n"><rect x="256" y="16" width="200" height="56" rx="8"/><text class="tt" x="356" y="40" text-anchor="middle">FastAPI + Pydantic</text><text class="ts" x="356" y="58" text-anchor="middle">validate · contracts · trace</text></g>
       <g class="n"><rect x="496" y="16" width="200" height="56" rx="8"/><text class="tt" x="596" y="40" text-anchor="middle">Traces + /metrics</text><text class="ts" x="596" y="58" text-anchor="middle">latency · tokens · cost</text></g>
       <!-- row 2 -->
       <text class="ts" x="18" y="128">outside our system</text>
-      <g class="n ext"><rect x="16" y="135" width="200" height="80" rx="8"/><text class="tt" x="116" y="164" text-anchor="middle">External LLM</text><text class="ts" x="116" y="182" text-anchor="middle">via llm_client.py</text><text class="ts" x="116" y="198" text-anchor="middle">mock until key</text></g>
+      <g class="n ext"><rect x="16" y="135" width="200" height="80" rx="8"/><text class="tt" x="116" y="164" text-anchor="middle">External LLM</text><text class="ts" x="116" y="182" text-anchor="middle">via llm_client.py</text><text class="ts" x="116" y="198" text-anchor="middle">hosted or labelled mock</text></g>
       <g class="n n2"><rect x="256" y="120" width="200" height="110" rx="8"/><text class="tt" x="356" y="146" text-anchor="middle">Concierge (D2)</text><text class="ts" x="356" y="166" text-anchor="middle">label → lookups + search</text><text class="ts" x="356" y="183" text-anchor="middle">→ answer → verify</text><text class="ts" x="356" y="203" text-anchor="middle">template for pure lookups</text></g>
       <g class="n n3"><rect x="496" y="120" width="200" height="110" rx="8"/><text class="tt" x="596" y="146" text-anchor="middle">Token analytics (D3)</text><text class="ts" x="596" y="166" text-anchor="middle">KPIs · projection</text><text class="ts" x="596" y="183" text-anchor="middle">fraud rules · segments</text><text class="ts" x="596" y="203" text-anchor="middle">template summary</text></g>
       <!-- row 3 -->
@@ -152,7 +153,7 @@
       <text class="ts" x="20" y="506">Offline, run once</text>
       <g class="n"><rect x="16" y="530" width="200" height="56" rx="8"/><text class="tt" x="116" y="554" text-anchor="middle">data/docs/*.md</text><text class="ts" x="116" y="572" text-anchor="middle">10 synthetic policies</text></g>
       <g class="n"><rect x="256" y="530" width="200" height="56" rx="8"/><text class="tt" x="356" y="554" text-anchor="middle">ingest.py</text><text class="ts" x="356" y="572" text-anchor="middle">chunk by heading</text></g>
-      <g class="n"><rect x="496" y="530" width="200" height="56" rx="8"/><text class="tt" x="596" y="554" text-anchor="middle">generate_data.py</text><text class="ts" x="596" y="572" text-anchor="middle">seed 42 · planted fraud</text></g>
+      <g class="n"><rect x="496" y="530" width="200" height="56" rx="8"/><text class="tt" x="596" y="554" text-anchor="middle">app.data.generate</text><text class="ts" x="596" y="572" text-anchor="middle">seed 42 · planted fraud</text></g>
       <!-- edges -->
       <path class="edge" d="M216,44 L254,44" marker-end="url(#ah)"/>
       <path class="edge" d="M456,44 L494,44" marker-end="url(#ah)"/>
@@ -194,7 +195,7 @@
       <div><b>7</b> Read-only SQL lookups and FTS5 policy search</div>
       <div><b>8</b> Ledger reads up to AS_OF</div>
       <div><b>9</b> Top 10 distinct members per day</div>
-      <div><b>10</b> Frozen eval cases run on D2 and D3; failure blocks the merge</div>
+      <div><b>10</b> Frozen D2 and D3 cases protect the release</div>
       <div><b>11</b> Policy docs into the chunker</div>
       <div><b>12</b> Chunks + FTS5 index written once</div>
       <div><b>13</b> Synthetic tables written in one transaction</div>
@@ -210,8 +211,8 @@
     <div class="box">
       <h3 style="margin-top:0">C · Concierge request (online)</h3>
       <div class="steps">
-        <div class="step"><span class="k">1 Validate</span><span class="chip t-code">code</span><br>Schema check; identity from the sign-in header only</div>
-        <div class="step"><span class="k">2 Label</span><span class="chip t-code">code</span><span class="chip t-llm">LLM</span><br>Keyword rules first; LLM only if no rule matches</div>
+        <div class="step"><span class="k">1 Validate</span><span class="chip t-code">code</span><br>Validate inputs and scope the lookup to the selected member</div>
+        <div class="step"><span class="k">2 Label</span><span class="chip t-code">code</span><span class="chip t-llm">LLM</span><br>Code routes lookups. The model can label policy, handoff or out-of-scope requests.</div>
         <div class="step"><span class="k">3 Gather</span><span class="chip t-sql">SQL</span><span class="chip t-rag">RAG</span><br>Lookups for the label; policy search filtered by date + authority, BM25 top 5</div>
         <div class="step"><span class="k">4 Answer</span><span class="chip t-code">code</span><span class="chip t-llm">LLM</span><br>Template for pure lookups; else YAML prompt, evidence marked as data, JSON out</div>
         <div class="step"><span class="k">5 Verify</span><span class="chip t-code">code</span><br>Quote found in cited chunk; numbers equal lookup results; strip what fails</div>
@@ -221,7 +222,7 @@
       <div class="route">
         <div class="lab">Pure lookup</div><div>"What's my balance?" → SQL → template. <b>0 LLM calls</b>, target p95 ≤ 300 ms.</div>
         <div class="lab">Policy or mixed</div><div>"Where can I use my tokens in Hawaii?" → resort lookup + token-policy search → LLM answer with quotes → verify. Target p95 ≤ 5 s.</div>
-        <div class="lab">Write / off-topic</div><div>"Cancel my booking" → hand off to a human agent. The concierge never writes.</div>
+        <div class="lab">Write request</div><div>"Cancel my booking" → hand off to a human agent. Support handles booking changes.</div>
       </div>
     </div>
 
@@ -233,13 +234,14 @@
           <div class="step"><span class="chip t-code">code</span> Member-day features → rules → top 10</div>
           <div class="step"><span class="chip t-code">code</span> RFM segments → template summary → cache</div>
         </div>
-        <p class="small muted" style="margin-top:6px">No LLM here in the MVP. Results cached per AS_OF, so the dashboard loads instantly.</p>
+        <p class="small muted" style="margin-top:6px">Deterministic analytics are cached per snapshot date.</p>
       </div>
-      <div class="card"><h4>A · Data generation · B · Ingestion · E · Release</h4>
+      <div class="card"><h4>Data, forecasting and release</h4>
         <ul class="small">
           <li><b>A</b> Config → members, resorts, availability → 36 months of events → plant fraud + look-alikes → invariant checks → one transaction</li>
           <li><b>B</b> Markdown → validate front matter → split by heading → <code>doc-version#section</code> → chunks + FTS5</li>
-          <li><b>E</b> <code>pytest evaluation/</code> → compare with thresholds.yaml → fail blocks merge</li>
+          <li><b>E</b> <code>make gate</code> checks frozen quality and performance thresholds.</li>
+          <li><b>F</b> D1 reads the resort catalog, scores on later dates and publishes an accepted forecast bundle.</li>
         </ul>
       </div>
     </div>
@@ -263,30 +265,31 @@
   <!-- FEATURES -->
   <section id="features">
     <h2>Features</h2>
-    <p class="lede">Must = MVP · Should = right after the core works end to end · Could = spare time.</p>
+
     <div class="filters" id="ff">
-      <button data-f="all" class="on">All</button><button data-f="must">Must</button><button data-f="should">Should</button><button data-f="could">Could</button>
+      <button data-f="all" class="on">All</button><button data-f="D1">D1</button>
       <button data-f="D2">D2</button><button data-f="D3">D3</button><button data-f="D4">D4</button>
     </div>
     <div class="scroll"><table id="ft">
-      <thead><tr><th>ID</th><th>Feature</th><th>Dom.</th><th>Priority</th></tr></thead>
+      <thead><tr><th>ID</th><th>Feature</th><th>Domain</th></tr></thead>
       <tbody>
-        <tr data-p="must" data-d="D2"><td>R1</td><td>Document ingestion with version, dates, authority</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must should" data-d="D2"><td>R2</td><td>Policy search: BM25, then hybrid if Recall@5 improves</td><td>D2</td><td><span class="chip must">Must</span><span class="chip should">Should</span></td></tr>
-        <tr data-p="must" data-d="D2"><td>R3</td><td>Grounded answers: citation + word-for-word quote, else abstain</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must" data-d="D2"><td>R4</td><td>Member lookups; another member's wallet refused</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must" data-d="D2"><td>R5</td><td>Hallucination controls: abstain, injection canary, no superseded rule</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must" data-d="D2"><td>R6</td><td>Configurable prompts (YAML)</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="could" data-d="D2"><td>R7</td><td>Conversation memory</td><td>D2</td><td><span class="chip could">Could</span></td></tr>
-        <tr data-p="must should" data-d="D3"><td>R8</td><td>Token KPIs; balances sum to float (cohort breakage later)</td><td>D3</td><td><span class="chip must">Must</span><span class="chip should">Should</span></td></tr>
-        <tr data-p="must should" data-d="D3"><td>R9</td><td>Redemption projection; backtest WAPE later</td><td>D3</td><td><span class="chip must">Must</span><span class="chip should">Should</span></td></tr>
-        <tr data-p="must should could" data-d="D3"><td>R10</td><td>Fraud alerts: rules → transfer rings → IsolationForest</td><td>D3</td><td><span class="chip must">Must</span><span class="chip should">Should</span><span class="chip could">Could</span></td></tr>
-        <tr data-p="must" data-d="D3"><td>R11</td><td>4 RFM segments with one action each</td><td>D3</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must could" data-d="D3"><td>R12</td><td>Executive summary: template now, LLM version later</td><td>D3</td><td><span class="chip must">Must</span><span class="chip could">Could</span></td></tr>
-        <tr data-p="must" data-d="D4"><td>R13</td><td>Platform architecture (PLATFORM.md)</td><td>D4</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must" data-d="D4"><td>R14</td><td>Release gate in GitHub Actions</td><td>D4</td><td><span class="chip must">Must</span></td></tr>
-        <tr data-p="must should" data-d="D2 D3 D4"><td>R15</td><td>Trace on every answer; /metrics + Ops tab later</td><td>All</td><td><span class="chip must">Must</span><span class="chip should">Should</span></td></tr>
-        <tr data-p="must" data-d="D2"><td>R16</td><td>Cost controls: template answers, rules-first labelling</td><td>D2</td><td><span class="chip must">Must</span></td></tr>
+        <tr data-p="" data-d="D2"><td>R1</td><td>Document ingestion with version, dates, authority</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R2</td><td>BM25 policy search with authority and version checks</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R3</td><td>Grounded answers: citation + word-for-word quote, else abstain</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R4</td><td>Member lookups; another member's wallet refused</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R5</td><td>Hallucination controls: abstain, injection canary, no superseded rule</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R6</td><td>Configurable prompts (YAML)</td><td>D2</td></tr>
+        <tr data-p="" data-d="D2"><td>R7</td><td>Conversation memory</td><td>D2</td></tr>
+        <tr data-p="" data-d="D3"><td>R8</td><td>Reconciled token KPIs and cohort breakage</td><td>D3</td></tr>
+        <tr data-p="" data-d="D3"><td>R9</td><td>Redemption projection with WAPE backtest</td><td>D3</td></tr>
+        <tr data-p="" data-d="D3"><td>R10</td><td>Nightly fraud rules and transfer rings with a report-only anomaly model</td><td>D3</td></tr>
+        <tr data-p="" data-d="D3"><td>R11</td><td>4 RFM segments with one action each</td><td>D3</td></tr>
+        <tr data-p="" data-d="D3"><td>R12</td><td>Executive summary from computed values</td><td>D3</td></tr>
+        <tr data-p="" data-d="D4"><td>R13</td><td>Platform architecture (PLATFORM.md)</td><td>D4</td></tr>
+        <tr data-p="" data-d="D4"><td>R14</td><td>Release gate in GitHub Actions</td><td>D4</td></tr>
+        <tr data-p="" data-d="D2 D3 D4"><td>R15</td><td>Request traces, API metrics and browser budgets</td><td>All</td></tr>
+        <tr data-p="" data-d="D2"><td>R16</td><td>Cost controls: template answers, rules-first labelling</td><td>D2</td></tr>
+        <tr data-p="" data-d="D1"><td>R17</td><td>Occupancy and cash revenue forecasts with ranges and weekly actions</td><td>D1</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -301,7 +304,7 @@
   <!-- OPS -->
   <section id="ops">
     <h2>Monitoring and cost</h2>
-    <p class="lede">Targets (not measurements yet):</p>
+    <p class="lede">Benchmark targets. See the <a href="PERFORMANCE.md">recorded measurements</a>.</p>
     <div class="kpis">
       <div class="kpi"><div class="v">≤ 300 ms</div><div class="l">p95, pure lookup (template)</div></div>
       <div class="kpi"><div class="v">≤ 5 s</div><div class="l">p95, answer with hosted LLM</div></div>
@@ -345,58 +348,42 @@
         <div class="kpi"><div class="v" id="o_tok">–</div><div class="l">LLM tokens / day</div></div>
         <div class="kpi"><div class="v" id="o_cost">–</div><div class="l">LLM cost / day</div></div>
       </div>
-      <p class="note">All inputs are assumptions, editable. In flight = arrival rate × time per request (Little's law). Raise the template share to see the biggest cost lever. No prices are filled in because the provider isn't chosen yet.</p>
+      <p class="note">Edit the planning inputs. In-flight requests equal arrival rate multiplied by time per request. Enter configured token prices to estimate provider spend.</p>
     </div>
   </section>
 
   <!-- SCALE -->
   <section id="scale">
     <h2>Scaling: what changes, and what it costs</h2>
-    <p class="lede">LLM rate limits and token cost hit first, not our servers. The API scales out; the database scales up first, then adds replicas, then partitions.</p>
+    <p class="lede">Compare worker capacity, index latency and batch resource use in the <a href="SCALE.md">recorded scale runs</a>.</p>
     <div id="scaleList"></div>
   </section>
 
-  <!-- PLAN -->
   <section id="plan">
-    <h2>Parallel build plan</h2>
-    <p class="lede">Phase 0 freezes the contracts; then seven work packages run on separate files.</p>
-    <div class="box small"><b>Phase 0 · skeleton:</b> AGENTS.md · schemas.py · config · llm_client.py (mock + usage counting) · observability.py · DDL · route and UI stubs · frozen conventions</div>
-    <div class="grid3" style="margin-top:10px">
-      <div class="card d3"><h4>WP1 · Data generator</h4><p class="small">app/data/ · planted fraud · ledger tests</p><p class="small muted">builds against DDL</p></div>
-      <div class="card d2"><h4>WP2 · Docs + eval cases</h4><p class="small">10 policies · 18 concierge cases</p><p class="small muted">builds against doc format</p></div>
-      <div class="card d2"><h4>WP3 · Ingestion + search</h4><p class="small">app/retrieval/ · BM25 first</p><p class="small muted">builds against 2 fixture docs</p></div>
-      <div class="card d2"><h4>WP4 · Concierge</h4><p class="small">app/agent/ · label, lookups, templates, answer, verify</p><p class="small muted">builds against schemas + search stub</p></div>
-      <div class="card d3"><h4>WP5 · Token analytics</h4><p class="small">app/tokens/ · KPIs, projection, rules, segments</p><p class="small muted">builds against 10-row fixture</p></div>
-      <div class="card"><h4>WP6 · API + UI</h4><p class="small">app/main.py · frontend/ · /metrics</p><p class="small muted">builds against example responses</p></div>
-      <div class="card d4"><h4>WP7 · Platform + gate</h4><p class="small">PLATFORM.md · evaluation/test_gate.py · CI</p><p class="small muted">builds against eval cases</p></div>
+    <h2>Repository</h2>
+    <div class="grid3">
+      <div class="card d3"><h4>Data and analytics</h4><p class="small">app/data/ builds synthetic fixtures. app/tokens/ computes the wallet and fraud reports.</p></div>
+      <div class="card d2"><h4>Concierge</h4><p class="small">app/retrieval/ indexes policy. app/agent/ routes questions and verifies answers.</p></div>
+      <div class="card"><h4>Forecasting</h4><p class="small">app/forecast/ trains and gates read-only forecast bundles.</p></div>
+      <div class="card d4"><h4>API and UI</h4><p class="small">app/main.py serves typed routes and the browser portal under /ui.</p></div>
+      <div class="card d4"><h4>Tests and CI</h4><p class="small">tests/ and evaluation/ cover offline tests, release checks and performance. See <a href="TESTING.md">testing</a>.</p></div>
     </div>
-    <p class="small" style="margin-top:8px"><b>Joins:</b> WP1 + WP5 → dashboard · WP2 + WP3 + WP4 → concierge · WP6 wires both · WP7 runs on everything. <b>First integration check:</b> two members and two policy versions through both tabs; balances sum to dashboard float.</p>
   </section>
 
-  <!-- DECISIONS -->
   <section id="decisions">
     <h2>Decisions</h2>
     <div class="scroll"><table>
-      <thead><tr><th>Decision</th><th>Choice</th><th>Why / trade-off</th></tr></thead>
+      <thead><tr><th>Decision</th><th>Choice</th><th>Why and trade-off</th></tr></thead>
       <tbody>
-        <tr><td>Case and domains</td><td>GRI: D2 + D3 + D4 <span class="chip">Raghava</span></td><td>D1 dropped to keep scope</td></tr>
-        <tr><td>Member facts vs policy</td><td>SQL lookups for facts, RAG for policy <span class="chip">Raghava</span></td><td>Exact, current numbers; needs routing</td></tr>
-        <tr><td>Who decides the route</td><td>Our code (fixed labels) <span class="chip">Raghava</span></td><td>Predictable and testable; new types need code</td></tr>
-        <tr><td>Extras priority</td><td>Middle ground <span class="chip">Raghava</span></td><td>Rules fraud Must; rings + hybrid Should; IsolationForest + LLM summary Could</td></tr>
-        <tr><td>LLM access</td><td>Labelled mock until key <span class="chip">Raghava</span></td><td>Mock never shown as real AI</td></tr>
-        <tr><td>Grounding check</td><td>Quote must appear in cited chunk</td><td>Stops wrong-version answers; strips some paraphrases</td></tr>
-        <tr><td>Identity</td><td>Demo sign-in header only</td><td>Blocks cross-member reads; real auth is D4's job</td></tr>
-        <tr><td>Database</td><td>SQLite</td><td>Zero setup; one writer, one machine</td></tr>
-        <tr><td>Fraud</td><td>Rules first, held-out variants</td><td>Explainable; tested on planted data, reported as such</td></tr>
-        <tr><td>Owners</td><td>Later <span class="chip">Raghava</span></td><td>Work packages on separate files so they're easy to assign</td></tr>
+        <tr><td>Member facts and policy</td><td>Read-only SQL and BM25</td><td>Exact ledger amounts and versioned policy evidence require separate paths.</td></tr>
+        <tr><td>Request routes</td><td>Code and fixed model labels</td><td>Explicit lookup rules make tool use predictable. New tools need code and fixtures.</td></tr>
+        <tr><td>Policy answers</td><td>Exact quotes with relevance checks</td><td>Evidence is inspectable. Unsupported paraphrases can lead to handoff.</td></tr>
+        <tr><td>Forecast release</td><td>Early model selection and later score dates</td><td>Independent scoring protects the reported forecast quality.</td></tr>
+        <tr><td>Model access</td><td>OpenRouter-hosted model configured in .env or labelled mock</td><td>Provider and application timing are measured separately.</td></tr>
+        <tr><td>Fraud queues</td><td>Chronological rules and rings</td><td>Analysts review alerts only after their evidence is available.</td></tr>
       </tbody>
     </table></div>
-    <h3>Still open</h3>
-    <ul class="open small">
-      <li><b>Design go</b> from Raghava before any code</li>
-      <li><b>API key</b> (OpenAI or Anthropic) into .env</li>
-      <li><b>Owners</b> for the three slices, since each person is judged on their own commits</li>
-    </ul>
+    <p class="small">See the <a href="DECISIONS.md">decision record</a> for alternatives and evidence.</p>
   </section>
 
 </div>
@@ -416,18 +403,15 @@
 
   // Stack accordions
   var stack=[
-    ['Language','Python 3.11','Team skill; best AI and data libraries','Java, TypeScript','Slower CPU-bound code (not our bottleneck)','Never for this product'],
-    ['API','FastAPI + Pydantic v2','Validation, typed contracts and Swagger docs for free','Flask, Django','Fewer batteries than Django','Never; scales horizontally as-is'],
-    ['Database','SQLite (one file)','Zero setup, built-in FTS5, shared by D2 and D3','Postgres, DuckDB','One writer, one machine, no high availability','Second API instance or concurrent writes → Postgres'],
-    ['Keyword search','SQLite FTS5 (BM25)','Built in; exact match on names, numbers, codes','rank_bm25, OpenSearch','Basic language handling','~1M chunks or multiple languages → managed search'],
-    ['Embeddings (Should)','MiniLM, local','Free, offline, 384 dimensions','Provider embedding API','~90 MB model; English only','Multilingual or quality needs → provider embeddings'],
-    ['Vector search (Should)','Exact NumPy cosine','Under 500 chunks: exact and fast, nothing to run','FAISS, Chroma, pgvector','Work grows linearly with chunks','~100k chunks → HNSW in pgvector or a search service'],
-    ['Analytics','pandas','Familiar; 50k rows fit in memory','DuckDB, Spark','Memory-bound','~10M rows → DuckDB or warehouse'],
-    ['Fraud','Rules (+ networkx rings)','No real labels; every alert explains itself','Supervised model, graph neural net','Rules need upkeep, miss new patterns','Enough analyst-confirmed cases → supervised model'],
-    ['LLM','Hosted API behind llm_client.py','Best quality without a GPU; swappable','Local open model','Per-token cost, network latency, data leaves our boundary (masked)','Provider change = config; local if cost or privacy demands'],
-    ['Orchestration','Plain Python','Fewer dependencies; every line explainable','LangChain, LangGraph','We write our own retries and tracing','Long pause/resume workflows → LangGraph'],
-    ['UI','Streamlit + Plotly','Fastest internal UI','React','Limited layout; reruns on each interaction','Customer-facing → React on the same API'],
-    ['Observability','stdlib logging (JSON) + /metrics','No extra service','OpenTelemetry, Prometheus','Lost on restart; one process','On the platform → OpenTelemetry GenAI spans']
+    ['API','FastAPI + Pydantic','Typed contracts and OpenAPI','Flask, Django','Worker-local connections and caches','Review when the serving contract changes'],
+    ['Database','SQLite','Portable indexed snapshots','Postgres, DuckDB','Single file and one writer at a time','Shared hosts or concurrent writes'],
+    ['Policy search','FTS5 BM25','Exact terms with authority and version filters','Vector and hybrid search','Longer tails on larger indexes','Partition the corpus or evaluate a search service'],
+    ['Analytics','pandas','Complete immutable snapshot for reconciliation','Incremental aggregates, warehouse','Cold runtime and memory grow with ledger history','Schedule batch processing as needed'],
+    ['Forecasting','LightGBM and pickup baselines','Chronological backtest and versioned output','Seasonal naive, SARIMAX, ensemble','Batch training precedes serving','Reassess with new holdout evidence'],
+    ['Fraud','Rules, rings and report-only anomaly ranking','Alerts have evidence and reasons','Combined model or supervised ranking','Rules require threshold maintenance','Review analyst-confirmed cases'],
+    ['Model client','OpenRouter or labelled mock','Typed model boundary and usage metrics','Local inference','Hosted latency and usage costs','Compare provider quality and latency on the same cases'],
+    ['Web UI','Same-origin static assets','Compact first load and simple API delivery','Built SPA or Streamlit','Browser views maintained directly','Review when view complexity grows'],
+    ['Telemetry','Request traces and /metrics','Inspect code and model timings separately','Central telemetry','Local counters reset on restart','Export traces for production']
   ];
   var sl=document.getElementById('stackList');
   stack.forEach(function(s){
@@ -438,13 +422,13 @@
 
   // Scaling accordions
   var scale=[
-    ['API','1 process','p95 rises under concurrency','Horizontal: N stateless workers behind a gateway; session memory to Redis','Low: already stateless','Queueing and timeouts at peak'],
+    ['API','Worker-local caches','Client queueing and code p95 under concurrency','Add workers and centralize shared state when needed','Additional per-worker memory','Queueing under peak load'],
     ['LLM','Direct calls','429 rate limits; daily spend','AI gateway: per-team quotas, backoff, small→large routing, caching; provisioned throughput for steady load','Medium: config + gateway','Throttling at peak, runaway cost'],
     ['Database','SQLite file','Concurrent writes; second instance','Vertical first: managed Postgres; then read replicas; then partition token_tx by month','Medium: SQL ports, FTS5 replaced','Lock contention; no high availability'],
-    ['Retrieval','FTS5 + NumPy in-process','Index outgrows memory; copies drift','Managed hybrid search (pgvector HNSW or a search service)','Medium: search_policies() stays the same','Stale indexes, slow scans'],
-    ['Analytics','pandas in the API','Runtime and memory past ~10M rows','Scheduled batch; DuckDB or warehouse; Spark on a lakehouse','Medium–high','API blocked; out-of-memory'],
+    ['Retrieval','SQLite FTS5','Search p95 grows with the corpus','Partition by region or authority, or use a search service','Revalidate retrieval quality and index operations','Longer search tails'],
+    ['Analytics','Snapshot-cached pandas','Cold runtime and memory','Scheduled batch or incremental aggregates','Refresh and reconciliation work','Recompute large snapshots on demand'],
     ['Fraud','Daily rules batch','Need same-hour detection','Streaming events + online feature store','High','Fraud found a day late'],
-    ['UI','Streamlit','Many users; customer-facing','React front end on a CDN, same API','High: UI rewrite','Fine for internal use']
+    ['UI','No-build web portal','First-load and endpoint measurements','Serve static assets with the same API contracts','Asset caching and deployment controls','Repeated asset transfers as usage grows']
   ];
   var scl=document.getElementById('scaleList');
   scale.forEach(function(s){

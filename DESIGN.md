@@ -1,61 +1,63 @@
-# GRI Resort Intelligence: Concierge + Token Health on one data platform
+# GRI Resort Intelligence design
 
-> DRAFT v3, awaiting the squad's "go". Global Resorts International (GRI) is the brief's fictional company. **All data here is synthetic.**
-> Squad: K V Raghava Karthikeya, Jaimil N Patel, Nitin. Domains built: D2 Concierge, D3 Token Health and Fraud, D4 Platform. D1 (occupancy forecasting) is out of scope.
-> Numbers marked *target* or *assumption* are design goals, not measurements. Measured values go into PROGRESS.md as we get them.
-
-**Contents:** 1 Problem and scope · 2 Features · 3 Inputs and outputs · 4 Pipelines · 5 Architecture · 6 Data model · 7 Business rules · 8 Tech stack and trade-offs · 9 Key decisions · 10 Non-functional targets and monitoring · 11 Cost model · 12 Scaling · 13 Reliability and security · 14 Contracts · 15 Build plan · 16 Testing and demo
+The application shares a synthetic resort catalog, member ledger and policy snapshot. D1 publishes occupancy and cash revenue outlooks. D2 answers member questions from current policy and read-only SQL. D3 reconciles the ledger and produces a nightly analyst queue. D4 supplies release controls and observability, with an enterprise deployment design in [PLATFORM.md](PLATFORM.md).
 
 ## 1. Problem and scope
-**Problem:** GRI members contact support for answers about tokens, exchanges, upgrades and availability, while leadership cannot see token liability or fraud. Both problems sit on the same member and token data, and GRI's AI teams each build on their own fragmented stack.
-**Users:** members and support agents (D2) · finance, risk leadership and fraud analysts (D3) · GRI's central AI platform team (D4).
-**Business result:** members get correct, cited answers without waiting for an agent; leadership sees token exposure and a ranked fraud queue; new AI products ship through one governed release gate.
-**How it's done today → what improves → how we'd measure it:** support agents look up balances and read policy PDFs by hand → instant answers for routine questions, with the source quoted → share of questions answered without an agent, citation accuracy, seconds per answer. Finance has no token view → one dashboard → time to produce the monthly exposure figure; analyst minutes per confirmed fraud case.
 
-**Not building today:** D1 forecasting · any write action by the concierge (bookings, transfers, cancellations) · real login/SSO · multi-agent orchestration · fine-tuning · rerankers · PDF/OCR (documents are Markdown) · a real cloud deployment of the D4 stack · token-lot tables · partner settlement ledger.
+Resort operators need an outlook for capacity and revenue. Members need timely answers about tokens, tier upgrades, exchange and availability. Finance needs to measure token exposure, and fraud analysts need evidence they can review. The application serves those workflows through a common API and a same-origin web UI.
 
-## 2. Features (what we implement)
-Must = the MVP. Should = right after the core works end to end. Could = only with spare time.
+| Domain | Users | Deliverable |
+|---|---|---|
+| D1 forecasting | Resort operators and platform staff | Occupancy and cash revenue forecasts, intervals and proposed weekly actions |
+| D2 concierge | Members and support agents | Auditable member lookups, current policy quotes and handoff for write requests |
+| D3 token health and fraud | Finance and fraud analysts | Reconciled KPIs, redemption forecast, breakage and ranked nightly alerts |
+| D4 platform | Platform operators | Typed serving contracts, release gates, observability and a governed deployment design |
 
-| ID | Feature | User sees | Priority | Module |
-|---|---|---|---|---|
-| R1 | Document ingestion | 10 policy docs become chunks with doc, version, effective interval, authority and section | Must | `app/retrieval/ingest.py` |
-| R2 | Policy search | Gold section in the top 5 (Recall@5, MRR) | Must: BM25 · Should: hybrid with RRF if Recall@5 improves | `app/retrieval/search.py` |
-| R3 | Grounded answers | Each policy claim carries a citation and a word-for-word quote from that chunk; otherwise removed; nothing left → abstain | Must | `app/agent/concierge.py`, `verify.py` |
-| R4 | Member lookups | Balance, tier, nights and availability from SQL; another member's wallet is refused | Must | `app/agent/tools.py` |
-| R5 | Hallucination controls | Unanswerable → abstain; injection canary never appears; superseded 30-day refund rule never served | Must | `verify.py`, evaluation |
-| R6 | Configurable prompts | Prompts in `app/agent/prompts.yaml` | Must | `prompts.yaml` |
-| R7 | Conversation memory | A follow-up reuses the last turn of the session | Could | `concierge.py` |
-| R8 | Token KPIs | Float, estimated exposure, monthly redemptions, redemption rate, earn-to-burn, concentration; balances sum to float | Must · cohort breakage Should | `app/tokens/metrics.py` |
-| R9 | Redemption trend | 3-month seasonal-naive projection; backtest WAPE vs trailing mean | Must / Should | `app/tokens/forecast.py` |
-| R10 | Fraud alerts | Up to 10 members per day with reason codes and evidence transactions | Must: rules · Should: transfer rings · Could: IsolationForest | `app/tokens/fraud.py` |
-| R11 | Segments | 4 rule-based RFM segments with one action each | Must | `app/tokens/segments.py` |
-| R12 | Executive summary | Template sentences over computed numbers; LLM version only if every number matches the KPI JSON | Must / Could | `app/tokens/summary.py` |
-| R13 | Platform architecture | One diagram tracing a D2 request and a D3 batch across the brief's six areas | Must | `PLATFORM.md` |
-| R14 | Release gate | `pytest evaluation/` passes on main and fails when the old refund rule is served; runs in GitHub Actions | Must | `evaluation/`, `.github/workflows/eval.yml` |
-| R15 | Observability | Every answer carries a trace: stage latencies, LLM calls, tokens, estimated cost; logged as JSON | Must · `/metrics` + Ops tab Should | `app/observability.py` |
-| R16 | Cost controls | Pure lookups answered by template with 0 LLM calls; rules-first question labelling | Must | `app/agent/router.py` |
+## 2. Features
+
+| ID | Feature | User sees | Module |
+|---|---|---|---|
+| R1 | Document ingestion | Markdown policies indexed with version, interval, authority and section | `app/retrieval/ingest.py` |
+| R2 | Policy search | BM25 results with policy authority and effective-date checks | `app/retrieval/search.py` |
+| R3 | Grounded answers | Verified quotes tied to retrieved chunks | `app/agent/concierge.py`, `app/agent/verify.py` |
+| R4 | Member lookups | Balance, tier, completed nights and available resort inventory | `app/agent/tools.py` |
+| R5 | Safety checks | Handoff or abstention when the request lacks usable evidence or requires a write | `app/agent/verify.py`, `evaluation/test_gate.py` |
+| R6 | Configurable prompts | Versionable system prompts | `app/agent/prompts.yaml` |
+| R7 | Conversation context | Follow-up region and dates scoped by member and session | `app/agent/concierge.py` |
+| R8 | Token KPIs | Float, exposure, redemption, earn-to-burn, concentration and cohort breakage | `app/tokens/metrics.py`, `app/tokens/breakage.py` |
+| R9 | Redemption trend | Seasonal-naive projection and backtest against the trailing mean | `app/tokens/forecast.py` |
+| R10 | Fraud alerts | Top-ten nightly review queue and report-only anomaly ranking | `app/tokens/fraud.py`, `app/tokens/anomaly.py` |
+| R11 | Member segments | Rule-based RFM segments and corresponding actions | `app/tokens/segments.py` |
+| R12 | Executive summary | Template sentences from computed figures | `app/tokens/summary.py` |
+| R13 | Platform architecture | Enterprise data, serving, security, release and observability flows | [PLATFORM.md](PLATFORM.md) |
+| R14 | Release gates | Offline quality, performance and forecasting checks | `evaluation/`, `.github/workflows/` |
+| R15 | Observability | Timing, model usage, costs and browser metrics in Ops | `app/observability.py`, `frontend/web/` |
+| R16 | Cost controls | Pure lookup templates, rules-first labelling and verified-answer caching | `app/agent/` |
+| R17 | Forecasting | Daily occupancy and cash revenue, prediction intervals and weekly actions | `app/forecast/` |
 
 ## 3. Inputs and outputs
+
 | Component | Input | Output |
 |---|---|---|
 | Data generator (offline) | Seed 42, sizes, `AS_OF` date | SQLite tables + `fraud_truth`; invariant report |
-| Ingestion (offline) | Markdown docs with front matter: `doc_id, title, version, effective_from, effective_to, authority, programme, region` | `chunks` rows + FTS5 index (+ vectors if hybrid) |
+| Ingestion (offline) | Markdown docs with front matter: `doc_id, title, version, effective_from, effective_to, authority, programme, region` | `chunks` rows + FTS5 index |
 | Concierge API | `question` (1–1000 chars), optional `session_id`, header `X-Demo-Member` | `AskResponse`: status, answer, citations with quotes, lookup results, trace |
 | Token analytics | Ledger up to `AS_OF`; config (cost per RT, analyst capacity = 10) | KPIs, forecast, alerts, segments, summary (JSON) |
 | Release gate (CI) | Frozen eval cases + `evaluation/thresholds.yaml` | Pass/fail exit code + JSON report per check |
-| Platform (D4) | The two tenants above | PLATFORM.md: architecture, governance, operations |
+| Occupancy and revenue forecast | Shared resort catalog plus simulated booking history | Accepted bundle with estimates, ranges, actions and registry |
+| Platform operations | API traces, test runs and browser audit | Process metrics, release results and scale report |
 
 ## 4. Pipelines
+
 Each step is tagged with how it's built: **[code]** plain Python, **[SQL]** database lookup, **[RAG]** document search, **[LLM]** model call.
 
 **A. Data generation (offline, once):** load config [code] → create members, resorts, availability [code] → simulate 36 months of earn, purchase, redeem, transfer, refund and expiry events [code] → plant 5 fraud patterns, benign look-alikes and held-out variants [code] → check invariants: transfer legs net to zero, refunds point to a real transaction, no negative balance [code] → write all tables in one transaction and build indexes [SQL].
 
-**B. Document ingestion (offline, on doc change):** read Markdown [code] → validate front matter, reject a doc missing a field [code] → split by heading, then by paragraph past ~300 words [code] → stable chunk ID `doc-version#section` [code] → insert chunks and FTS5 index [SQL] → (Should) embed with MiniLM and store vectors [code].
+**B. Document ingestion (offline, on doc change):** read Markdown [code] → validate front matter, reject a doc missing a field [code] → split by heading, then by paragraph past ~300 words [code] → stable chunk ID `doc-version#section` [code] → insert chunks and FTS5 index [SQL].
 
 **C. Concierge request (online):**
 1. Validate the request; read identity from the sign-in header only [code].
-2. Label the question: keyword rules first; LLM only if no rule matches [code → LLM].
+2. Use code to route lookups. Model fallback can label policy, handoff or out-of-scope requests [code → LLM].
 3. Run the lookups for that label [SQL] and/or search current policy chunks: filter by effective date and authority, then BM25 top 5 [RAG].
 4. Pure lookups (balance, availability) skip the LLM and use a response template [code].
 5. Otherwise, build the prompt from YAML; evidence is wrapped and marked as data, never instructions [code].
@@ -65,20 +67,23 @@ Each step is tagged with how it's built: **[code]** plain Python, **[SQL]** data
 
 **D. Token analytics (batch; on demand in the MVP, nightly at scale):** read the ledger up to `AS_OF` [SQL] → KPIs [code] → monthly series and seasonal-naive projection [code] → per-member-day features (velocity, new device, dormancy, refunds) [code] → rules → score → top 10 distinct members per day [code] → RFM segments [code] → template summary [code] → cache the result per `AS_OF`, so the dashboard reads JSON instantly [code]. No LLM in this pipeline for the MVP.
 
-**E. Evaluation and release (CI):** `pytest evaluation/` runs the 18 concierge cases and fraud metrics on the fixture → compares results with `thresholds.yaml` → a failure blocks the merge.
+**E. Evaluation and release:** `make gate` checks 20 frozen concierge cases, ledger and fraud requirements, and performance budgets. The D1 workflow trains and checks a forecast bundle. [Test matrix](docs/TESTING.md)
+
+**F. D1 forecasting:** read the shared catalog → simulate point-in-time bookings → select a model on early origins → score on later origins → publish an accepted versioned bundle. [Forecast design](docs/D1_FORECASTING.md)
 
 ## 5. Architecture
+
 ```mermaid
 flowchart LR
   subgraph OFF["Offline, run once"]
-    GEN["A generate_data.py, seed 42"] -->|"1 synthetic tables"| DB[("SQLite gri.db")]
+    GEN["A app.data.generate, seed 42"] -->|"1 synthetic tables"| DB[("SQLite gri.db")]
     DOCS["data/docs/*.md"] -->|"2 chunk by heading"| ING["B ingest.py"]
     ING -->|"3 chunks + FTS5 index"| DB
   end
-  UI["Streamlit UI with demo sign-in"] -->|"4 HTTP JSON + member header"| API["FastAPI + Pydantic"]
+  UI["Same-origin web UI and Streamlit fallback"] -->|"4 HTTP JSON + member header"| API["FastAPI + Pydantic"]
   API -->|"5 ask"| CON["C Concierge: label, lookups, search, answer, verify"]
   CON -->|"6 read-only SQL"| DB
-  CON -->|"7 prompt + evidence"| LLM[["External LLM via llm_client (mock until key)"]]
+  CON -->|"7 prompt + evidence"| LLM[["Model wrapper: OpenRouter or labelled mock"]]
   CON -->|"8 abstain or hand off"| HUM["Human agent"]
   API -->|"9 kpis, forecast, alerts, segments"| TOK["D Token analytics"]
   TOK --> DB
@@ -86,25 +91,32 @@ flowchart LR
   CON -->|"11 trace: latency, tokens, cost"| OBS["JSON logs + /metrics"]
   GATE["E pytest evaluation/ in CI"] -->|"12 frozen cases + thresholds"| CON
   GATE --> TOK
+  DB -->|"read-only catalog"| TRAIN["F Forecast training and backtest"]
+  TRAIN --> BUNDLE["Accepted forecast bundle"]
+  API -->|"GET /forecast/*"| BUNDLE
+  GATE --> BUNDLE
 ```
-Business flow for one question:
+A member request follows this decision path.
+
 ```mermaid
 flowchart TD
   Q["Question from the signed-in demo member"] --> V{"Valid input?"}
   V -->|no| E["400 error with field list"]
   V -->|yes| R["Label: keyword rules, LLM fallback"]
-  R -->|"write request or out of scope"| H["Hand off to a human agent"]
+  R -->|"write request"| H["Hand off to a human agent"]
+  R -->|"out of scope"| A["Abstain and offer an agent"]
   R -->|"pure lookup"| TPL["SQL lookup + template, 0 LLM calls"]
   R -->|"policy or mixed"| S["SQL lookups + current policy search"]
   S --> G["LLM writes the answer from evidence only"]
   G --> C{"Quotes found in cited chunks and evidence strong?"}
-  C -->|no| A["Abstain and offer an agent"]
+  C -->|no| A
   C -->|yes| OK["Answer: SQL values as-is, policy quotes with citations"]
 ```
-`MOCK_LLM=true` swaps the external LLM for a labelled mock. We use it until the squad's API key arrives; the provider (OpenAI or Anthropic) is set in `.env`, not in code.
+`MOCK_LLM=true` selects a labelled mock. Live requests use an OpenRouter-hosted model configured in `.env`.
 
 ## 6. Shared data model (SQLite, synthetic, seed 42)
-- **Frozen conventions:** clock `AS_OF = 2026-12-01`; amounts are integer RT; credits positive, debits negative; cost per RT is a config value; chunk IDs look like `cancellation-2.0#standard-refund`.
+
+- **Snapshot conventions** clock `AS_OF = 2026-12-01`; amounts are integer RT; credits positive, debits negative; cost per RT is a config value; chunk IDs look like `cancellation-2.0#standard-refund`.
 - `members(member_id PK, name, email, home_region, tier, joined_at, dues_current, home_resort_id)`; name and email never reach the LLM
 - `partners(partner_id PK, name)`
 - `resorts(resort_id PK, name, brand, partner_id NULL, region, country, city, amenities, accepts_tokens)`
@@ -114,12 +126,13 @@ flowchart TD
 - `chunks(chunk_id PK, doc_id, title, version, section, effective_from, effective_to, authority, text)` + FTS5 virtual table
 - `fraud_truth(tx_id, pattern, case_member_id, case_date, is_holdout)`, read only by the evaluation, never by the detector
 - **Indexes** on the columns we filter and join: `token_tx(member_id, ts)`, `token_tx(type, ts)`, `bookings(member_id, check_in)`, `availability(stay_date)`. Hot queries are checked with `EXPLAIN QUERY PLAN`.
-- **Size:** 2,000 members, 40 resorts (3 in Hawaii), 12 partners, about 50k transactions over 36 months, 365 days of availability (so Thanksgiving 2027 is answerable).
+- **Size:** 2,000 members, 40 resorts (3 in Hawaii), 12 partners, 52,455 transactions over 36 months, 365 days of availability (so Thanksgiving 2027 is answerable).
 - Balance = `SUM(amount)` up to `AS_OF`. The generator tracks earned tokens in memory and posts `expire` only for unspent tokens older than 365 days, so the stored ledger stays one simple table.
-- **Planted fraud:** `VELOCITY_BURST`, `NEW_DEVICE_FAST_BURN`, `DORMANT_REACTIVATION`, `PURCHASE_REFUND_CYCLE` (rules, Must), `TRANSFER_RING` (graph, Should); plus benign look-alikes (promotion bursts, family transfers) and one held-out variant per pattern that the rules were not tuned on.
+- **Planted fraud:** `VELOCITY_BURST`, `NEW_DEVICE_FAST_BURN`, `DORMANT_REACTIVATION`, `PURCHASE_REFUND_CYCLE` (rules), `TRANSFER_RING` (graph); plus benign look-alikes (promotion bursts, family transfers) and held-out variants for evaluation.
 - Public datasets (Hotel Booking Demand, PaySim) only shape seasonality, lead times and transaction mix. Resort names are invented, and nothing from the datasets is copied into the repo. Sources are in RESEARCH.md.
 
-## 7. Business rules (short)
+## 7. Business rules
+
 | ID | Condition | Outcome | Person reviews when | Source |
 |---|---|---|---|---|
 | BR1 | Member fact needed (balance, tier, nights, availability) | Comes only from a SQL lookup and is shown as returned | Never auto-corrected | Proposal |
@@ -130,41 +143,30 @@ flowchart TD
 | BR6 | Instructions inside a document or question | Treated as data and ignored (canary test) | Logged | Proposal |
 | BR7 | Upgrade question | Silver ≥ 8, Gold ≥ 20 completed nights this calendar year and dues current; computed in code from config; tier rule quoted | No | Synthetic GRI policy |
 | BR8 | Partner exchange question | Policy answer only (deposit ≥ 60 days before the owned week, dues current, 40 RT fee) | No | Synthetic GRI policy |
-| BR9 | Exposure and breakage | Estimated fulfillment exposure = float × cost per RT, labelled an estimate; cohort breakage only when expiry traces to issuance month (Should) | No | Research formulas |
+| BR9 | Exposure and breakage | Estimated fulfillment exposure = float × cost per RT, labelled an estimate; cohort breakage uses FIFO credits and observed expiry | No | Research formulas |
 | BR10 | Fraud alert | Scored per member per day; up to 10 distinct members per day go to an analyst; no automatic blocking | Every alert | Proposal |
 | BR11 | Any LLM call | Only member_id, tier and the fields needed; never names or emails | No | Proposal |
-| BR12 | Whose data | Identity comes from the sign-in header, never from the question text | Refusals logged | Proposal (Astra review) |
+| BR12 | Whose data | Identity comes from the sign-in header, never from the question text | Refusals logged | Member-scoped lookup design |
 
-## 8. Tech stack and trade-offs
-| Layer | Choice | Why | Alternatives considered | Trade-off we accept | Switch when |
-|---|---|---|---|---|---|
-| Language | Python 3.11 | Team skill; best AI/data libraries | Java, TypeScript | Slower CPU-bound code (not our bottleneck) | Never for this product |
-| API | FastAPI + Pydantic v2 | Validation, typed contracts and Swagger docs for free; async-ready | Flask, Django | Fewer batteries than Django | Never; it scales horizontally as-is |
-| Database | SQLite (one file) | Zero setup, built-in FTS5, shared by D2 and D3 | Postgres, DuckDB | One writer at a time, one machine, no high availability | More than one API instance, or concurrent writes → Postgres |
-| Keyword search | SQLite FTS5 (BM25) | Built in, exact match on names, numbers and codes | `rank_bm25` in Python, OpenSearch | Basic language handling | Over ~1M chunks or multiple languages → managed search service |
-| Embeddings (Should) | MiniLM, local | Free, offline, 384 dimensions | Provider embedding API | ~90 MB model; English only; weaker than large models | Multilingual or quality needs → provider embeddings |
-| Vector search (Should) | Exact NumPy cosine | Under 500 chunks, so exact and fast; no service to run | FAISS, Chroma, pgvector | Work grows linearly with chunks | Over ~100k chunks → approximate index (HNSW) in pgvector or a search service |
-| Analytics | pandas | Familiar; 50k rows fit in memory | DuckDB, Spark | Memory-bound | Past ~10M rows → DuckDB or a warehouse; lakehouse at enterprise scale |
-| Fraud | Rules (+ networkx rings, Should) | No real labels; every alert explains itself | Supervised model, graph neural network | Rules need upkeep and miss new patterns | Once analysts have confirmed enough cases → train a supervised model on them |
-| LLM | Hosted API behind `llm_client.py` | Best quality without a GPU; swappable | Local open model | Per-token cost, network latency, data leaves our boundary (mitigated by masking) | Provider change = config; local model if cost or privacy demands it |
-| Orchestration | Plain Python | Fewer dependencies; every line explainable | LangChain, LangGraph | We write our own retries and tracing | Long workflows needing pause/resume → LangGraph |
-| UI | Streamlit + Plotly | Fastest internal UI | React | Limited layout control; reruns on each interaction | Customer-facing product → React behind the same API |
-| Tests and CI | pytest + GitHub Actions | Standard, free, runs the release gate | — | — | — |
-| Observability | stdlib `logging` (JSON lines) + in-memory `/metrics` | No extra service | OpenTelemetry, Prometheus | Lost on restart; one process only | On the platform → OpenTelemetry GenAI spans to a central backend |
+## 8. Stack and boundaries
+
+| Layer | Implementation | Trade-off |
+|---|---|---|
+| API | Python, FastAPI and Pydantic with worker-local read-only SQLite connections | Each worker manages its own connections and caches. |
+| Storage and retrieval | SQLite and FTS5 BM25 with weighted headings and policy precedence | One-file snapshots simplify the local build. Larger indexes require measurement and search tuning. |
+| Batch analytics | pandas for token calculations, rules and report-only IsolationForest for anomaly analysis | Cold computation scales with the input history. |
+| Forecasting | Chronological LightGBM, pickup and seasonal baselines with a versioned serving bundle | Periodic batch training refreshes the forecasts. |
+| Models | One schema-validated client with a configurable OpenRouter-hosted model and labelled mock | Provider latency and token use are measured separately. |
+| Web UI | Same-origin static assets with a Streamlit fallback | Browser rendering logic is maintained directly. |
+| Verification | pytest and GitHub Actions with fixed quality and performance thresholds | Broader behavior needs representative evidence and cases. |
+| Telemetry | Request traces and process-local metrics | Central aggregation is part of the enterprise target. |
 
 ## 9. Key decisions
-- **Member facts:** we chose SQL lookups for member facts and RAG for policy text over RAG for everything, because balances and availability must be exact and current. The trade-off is that a question has to be routed. *(Decided by Raghava.)*
-- **Who decides the route:** our code. The question is labelled from a fixed list (keyword rules first, LLM as fallback), then code runs the matching lookups and searches. We chose this over an LLM picking tools step by step, or several agents, because it is predictable, testable and hard to trick with injected text. The trade-off is that a new question type needs code. *(Decided by Raghava.)*
-- **Grounding check:** a citation must come with a quote found word for word in the cited chunk. An ID check alone would accept "30 days" with the 14-day policy attached. The trade-off is that some correct paraphrases get stripped; we accept that.
-- **Retrieval:** BM25 first; hybrid (BM25 + MiniLM, fused with RRF) only if Recall@5 improves, because names, numbers and codes need exact matches. The trade-off is weaker recall on paraphrases until embeddings are added.
-- **Identity:** the demo signs in as a member, and the server reads identity from that header only. Real authentication belongs to the platform (D4). The trade-off is that the demo trusts the UI.
-- **Fraud:** rules with reason codes first, ring detection next, an anomaly model only with spare time. There are no real labels, and reasons are explainable. The trade-off is that we test on patterns we planted, so we hold out one variant per pattern and report results as fixture coverage, not real-world accuracy.
-- **Maths in code:** KPIs, the projection and the summary come from code. An LLM summary (Could) may use only numbers that appear in the KPI JSON.
-- **No MCP:** one backend we own, so typed functions are enough. PLATFORM.md shows a shared tool registry for reuse across teams.
-- **Local first:** the demo runs on a laptop; cloud deployment is optional.
+
+The implementation uses code-routed member tools, policy quote verification, exact verified-answer caching, chronological fraud scoring and chronological D1 holdouts. Each decision, alternative and trade-off has an evidence link in the [decision record](docs/DECISIONS.md).
 
 ## 10. Non-functional targets and monitoring
-**Targets** (*targets*, to be checked with real measurements):
+The [performance budgets](evaluation/perf_budgets.yaml) define the benchmark thresholds. The [load SLOs](evaluation/load_slo.yaml) govern the concurrency ramps.
 
 | Dimension | Target |
 |---|---|
@@ -172,12 +174,12 @@ flowchart TD
 | Concierge latency, with a hosted LLM | p95 ≤ 5 s (LLM time dominates) |
 | Retrieval, SQL lookups, verification | each ≤ 50 ms |
 | Dashboard | ≤ 2 s after the first load (results cached per `AS_OF`) |
-| Token analytics batch, 50k rows | ≤ 30 s |
+| Token analytics batch, seed-42 fixture | ≤ 30 s |
 | LLM calls per question | 0 (template), 1 (answer), at most 2 (label fallback + answer) |
 | Prompt size | ≤ ~2k tokens (top 5 chunks, trimmed) |
 | LLM outage | Answers degrade to abstain or labelled mock; the dashboard is unaffected (no LLM in it) |
 
-**What we monitor.** The MVP returns a trace with every answer and logs it as one JSON line; `/metrics` aggregates p50/p95 since start (Should).
+**What we monitor.** The MVP returns a trace with every answer and logs it as one JSON line; `/metrics` aggregates p50/p95 across the rolling trace window.
 
 | Signal | How measured | Why it matters | Action when it's bad |
 |---|---|---|---|
@@ -191,38 +193,31 @@ flowchart TD
 | D3 health | Batch runtime, alerts per day vs analyst capacity, precision on reviewed alerts, transaction-mix drift vs trailing 3 months | Analyst workload and model decay | Retune rule thresholds; review the drifting segment |
 
 ## 11. Cost model
-- **Per answer:** cost = tokens_in × input price + tokens_out × output price. Prices live in config because the provider isn't chosen yet. We report **measured tokens**, not invented dollar figures.
-- **Levers, in order of impact:** template answers for pure lookups (0 LLM calls) · keyword labelling before any LLM labelling · top-5 chunks with a size cap · a small model for labelling, a larger one only for answers · caching policy-only answers keyed by (question, index version, prompt version) · no LLM at all in D3 batch analytics.
-- **Fixed costs in the MVP:** none. Laptop, SQLite and free CI. At scale: database, search service, gateway and monitoring (PLATFORM.md).
 
-## 12. Scaling: what changes, and what it costs
-**Back-of-envelope** (*assumptions*, to show the method): 1M members, 2% ask a question each day → 20k questions/day ≈ 0.25 per second on average, about 2.5 per second at a 10× peak. With ~3 s per LLM answer, Little's law (in flight = arrival rate × time) gives about 8 requests in flight at peak, so a few API workers are enough; **LLM rate limits and token cost are the first bottleneck, not our servers.** At ~2.25k tokens per LLM answer, that's up to ~45M tokens/day before templates and caching. The ledger grows by about 2M rows a month at 2 transactions per member.
+Estimated model cost combines input and output token counts with configured unit prices. Templates handle balance and availability with zero model calls. Keyword routing reduces label calls, evidence limits bound prompt size, and a verified-policy cache avoids repeated inference. D1 training and D3 analytics use deterministic data pipelines and numerical models. [Measured model usage](docs/PERFORMANCE.md#live-model)
 
-| Component | MVP | First bottleneck (signal) | Scale step | Cost to change | Cost of not changing |
-|---|---|---|---|---|---|
-| API | 1 process | p95 rises under concurrency | **Horizontal:** N stateless workers behind a gateway; session memory to Redis | Low: already stateless | Queueing and timeouts at peak |
-| LLM | Direct calls | 429 rate limits; daily spend | AI gateway: per-team quotas, retries with backoff, small→large routing, caching; provisioned throughput for steady load | Medium: config plus a gateway | Throttling at peak, runaway cost |
-| Database | SQLite file | Concurrent writes; second instance | **Vertical first:** managed Postgres; then read replicas for lookups; then partition `token_tx` by month | Medium: parameterized SQL ports; FTS5 needs replacing | Lock contention; no high availability |
-| Retrieval | FTS5 + NumPy in-process | Index outgrows memory; per-instance copies drift | Managed hybrid search (pgvector HNSW or a search service) | Medium: the `search_policies` interface stays the same | Stale indexes, slow scans |
-| Analytics | pandas in the API process | Runtime and memory past ~10M rows | Scheduled batch job; DuckDB or a warehouse; Spark on a lakehouse at enterprise scale | Medium–high | API blocked; out-of-memory errors |
-| Fraud | Daily rules batch | Business needs same-hour detection | Streaming events with an online feature store | High | Fraud found a day late |
-| UI | Streamlit | Many concurrent users; customer-facing needs | React front end on a CDN, same API | High: UI rewrite | Fine for internal dashboards; replace only for customers |
+## 12. Scaling
 
-**Horizontal vs vertical:** the API scales horizontally because it holds no state. The database scales vertically first, since a bigger Postgres needs no code change, then with read replicas, then with partitioning. Search and the LLM are bought as managed services that scale by replicas and quotas. Batch analytics scales out. **Keeping the MVP stack** costs nothing in infrastructure, but one machine is a single point of failure with no concurrency, which is fine for a demo or a small internal pilot.
+Separate request concurrency, SQL ranges, search cost and analytics memory when diagnosing scale. One worker keeps a single cache. Four workers increase parallel service capacity. Wallet lookups use the member and timestamp index. Search can partition by region and authority as the corpus grows. Shared Postgres access and offline incremental aggregates are enterprise options when storage and batch load justify them. [Benchmark evidence](docs/SCALE.md) · [Enterprise scaling](PLATFORM.md#8-scaling-path)
 
 ## 13. Reliability and security
+
 | Failure | Detected by | Behaviour |
 |---|---|---|
 | LLM timeout (10 s) or 5xx | Exception in `llm_client` | One retry with backoff, then abstain and offer an agent |
-| LLM returns invalid JSON | Pydantic validation | One repair attempt, then abstain |
+| Invalid provider reply | Pydantic validation | Use the safe fallback for the current request stage |
 | No API key | Config check at startup | Labelled mock mode; the UI shows "mock" |
 | Empty or weak retrieval | Score threshold | Abstain |
-| Database missing | `/health` fails | Clear error; the UI shows the service is down |
+| Database missing | `db_exists: false` in `/health` | The UI reports the missing database |
+| Forecast bundle unavailable | `/forecast/health` returns HTTP 503 | Build or select an accepted bundle for the snapshot |
 | Generator invariant broken | Checks in pipeline A | Build stops; no bad data is written |
 
-Security: the concierge opens SQLite **read-only**; all SQL is parameterized; identity comes from the header only; names and emails are masked before any LLM call; document text is wrapped as data, never instructions; LLM output is never executed; secrets stay in `.env`; every answer is auditable from its trace (question, chunks, lookups, status). Rate limiting and real sign-in belong to the platform gateway (D4).
+Concierge tools use parameterized read-only SQLite queries and scope member facts to the request member. The model input masks personal details, and the application validates returned quotes against retrieved evidence. The web UI presents role-based member, support agent, fraud analyst and platform views. The production design uses Microsoft Entra ID and server-side RBAC. [Platform governance](PLATFORM.md#6-governance-and-security)
 
 ## 14. Data contracts (`app/schemas.py`)
+
+The snippets summarize the shared API shapes in [app/schemas.py](app/schemas.py).
+
 ```python
 class AskRequest(BaseModel):                 # member identity comes from the X-Demo-Member header
     question: str = Field(min_length=1, max_length=1000)
@@ -265,39 +260,24 @@ class FraudAlert(BaseModel):
 class Segment(BaseModel):
     name: str; members: int; share: float; avg_balance_rt: float; action: str
 ```
-**Lookup and search signatures (frozen so work can run in parallel):**
-`get_balance(member_id) -> {"balance_rt", "expiring_30d_rt"}` · `get_profile(member_id) -> {"tier", "dues_current", "home_region"}` · `completed_nights(member_id, year) -> int` · `find_resorts(region=None, accepts_tokens=None) -> list[dict]` · `check_availability(region, start, end) -> list[dict]` · `search_policies(query, k=5, as_of=AS_OF) -> list[Evidence]`, where `Evidence = {chunk_id, doc_title, section, version, text, score}`.
+**Read-only tools and search**
+`get_balance(conn, member_id, as_of) -> {"balance_rt", "expiring_30d_rt"}` · `get_profile(conn, member_id) -> {"tier", "dues_current", "home_region"}` · `completed_nights(conn, member_id, year) -> int` · `find_resorts(conn, region=None, accepts_tokens=None) -> list[dict]` · `check_availability(conn, region, start, end) -> list[dict]` · `search_policies(conn, query, k=5, as_of=AS_OF) -> list[Evidence]`, where `Evidence = {chunk_id, doc_title, section, version, text, score}`.
 
 Example: header `X-Demo-Member: M-0001`, `POST /concierge/ask {"question": "Do I qualify for a membership upgrade?"}` →
 `{"status": "answered", "intent": "upgrade", "answer": "You have 9 completed nights this year and your dues are current, so you qualify for Silver. Gold needs 20 nights.", "citations": [{"chunk_id": "loyalty-1.0#tiers", "doc_title": "Loyalty Guide", "section": "Tiers", "version": "1.0", "quote": "Silver status requires 8 completed nights in a calendar year."}], "tools": [{"name": "completed_nights", "args": {"member_id": "M-0001", "year": 2026}, "result": {"nights": 9}}], "reason": null, "mock": true, "trace": {"request_id": "r-001", "total_ms": 41.2, "stage_ms": {"label": 0.4, "sql": 3.1, "search": 2.7, "llm": 30.5, "verify": 0.6}, "llm_calls": 1, "tokens_in": 1180, "tokens_out": 64, "est_cost_usd": null, "model": "mock"}}` (illustrative values, not measurements)
 Empty alert list: `[]` with status 200. Errors use one shape: `{"error": {"code": "invalid_input", "message": "...", "details": {}}, "request_id": "..."}`.
 Endpoints: `POST /concierge/ask` · `GET /tokens/kpis` · `GET /tokens/forecast` · `GET /tokens/alerts?date=&limit=10` · `GET /tokens/segments` · `GET /tokens/summary` · `GET /metrics` · `GET /health`.
 
-## 15. Parallel build plan
-Phase 0, the skeleton: AGENTS.md, `schemas.py`, config, `llm_client.py` with mock and usage counting, `observability.py`, database DDL, route and UI stubs, and the frozen conventions above. Then, in parallel on separate files:
+## 15. Repository map
 
-| WP | What | Files | Builds against |
-|---|---|---|---|
-| 1 | Synthetic data generator, planted fraud, ledger tests | `app/data/` | DDL |
-| 2 | 10 synthetic policy docs + 18 concierge eval cases | `data/docs/`, `evaluation/concierge_cases.json` | doc format |
-| 3 | Ingestion and BM25 search (hybrid later) | `app/retrieval/` | 2 fixture docs |
-| 4 | Concierge: labeller, lookups, templates, answer, verify, prompts | `app/agent/` | schemas, lookup signatures, search stub |
-| 5 | Token analytics: KPIs, projection, fraud rules, segments, summary | `app/tokens/` | DDL, 10-row fixture ledger |
-| 6 | API routes, `/metrics`, Streamlit UI | `app/main.py`, `frontend/` | schemas, example responses |
-| 7 | PLATFORM.md + release gate + CI workflow | `PLATFORM.md`, `evaluation/test_gate.py`, `.github/` | eval cases |
-
-**First integration:** two members and two policy versions through both UI tabs; member balances must sum to dashboard float; one live answer smoke-tested once the key arrives; the labelled offline fallback rehearsed.
-Owners are decided later. Each person commits their own slice, since everyone is judged on their own commits.
-Risks and fallback: no key yet → labelled mock (never shown as real AI) · embedding install slow → BM25 only · generator late → teams use the 10-row fixture.
+| Path | Responsibility |
+|---|---|
+| `app/data/`, `data/docs/` | Generate synthetic snapshots and supply policy fixtures. |
+| `app/retrieval/`, `app/agent/` | Retrieve current policy, scope member tools and verify replies. |
+| `app/tokens/`, `app/forecast/` | Reconcile tokens, rank alerts and produce resort forecasts. |
+| `app/main.py`, `frontend/web/`, `frontend/app.py` | Serve the API, the portal and the Streamlit fallback. |
+| `tests/`, `evaluation/`, `.github/workflows/` | Protect contracts, case outcomes, latency budgets and model artifacts. |
 
 ## 16. Testing and demo
-- **Concierge eval, 18 cases:** 5 lookup, 3 paraphrase, 3 multi-document, 2 version, 1 conflict, 2 unanswerable, 1 injection, 1 member isolation. Threshold tuning uses separate development cases. We report Recall@5, MRR, citation accuracy, correct abstentions, and latency and tokens per case.
-- **Tokens:** KPI unit tests on a hand-computed ledger; balances-sum-to-float check; fraud precision@10 per day and recall per pattern, including held-out variants and benign look-alikes; projection shown against actuals.
-- **Demo:**
-  1. Signed in as M-0001: "Where can I use my tokens in Hawaii?" → resort lookup + token-policy quote, with the trace showing latency and tokens.
-  2. "Do I qualify for an upgrade?" → computed nights + quoted tier rule.
-  3. "What's my balance?" → template answer with 0 LLM calls.
-  4. "Show me M-0002's balance" → refused. "Cancel my booking" → hand off.
-  5. "What's the refund window?" → v2.0's 14 days, not the superseded 30.
-  6. Dashboard: exposure, projection, and a `VELOCITY_BURST` alert with its evidence transactions.
-  7. The release gate fails when the old refund rule is served, and passes on main.
+
+Run the [testing matrix](docs/TESTING.md) and inspect the [evaluation results](docs/EVALUATION.md). The [demo](docs/DEMO.md) exercises the member, analyst and platform views. The [runbook](docs/RUNBOOK.md) covers service startup and troubleshooting.

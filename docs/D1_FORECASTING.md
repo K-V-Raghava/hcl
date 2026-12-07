@@ -1,48 +1,61 @@
-# D1 · Occupancy & Revenue Forecasting
+# D1 occupancy and cash room revenue
 
-**Status (2026-12-07):** implemented and backtested. Results come from rolling-origin backtests, not production use. GRI data is **synthetic**; the real-data results come from 2 public hotels.
+D1 forecasts each resort's occupied-room share and cash room revenue in USD for the next 90 days. The API returns daily point estimates, empirical 80% ranges and weekly proposed actions. Room capacity, booking demand, rates and staffing productivity are synthetic assumptions. The resort identity and token eligibility come from the D2 catalog.
 
-## What it does
-For each resort, a 90-day daily forecast of occupancy and cash room revenue with an 80% range. The forecast is turned into rule-based pricing, inventory, staffing and risk actions. Results are served from cached artifacts through `/forecast/*` and written to `gri.db` (`occupancy_forecast`, `forecast_recommendations`) for D2/D3/D4.
+## Run locally
 
-## Data (two tracks)
-| Track | Source | Use |
-|---|---|---|
-| A · real | Hotel Booking Demand (Antonio et al. 2019, CC BY 4.0), 119k bookings, 2 hotels, 2015–17; downloaded, not committed | Honest accuracy; calibrates the simulator |
-| B · synthetic | `generate.py`, seed 42, 40 resorts (IDs and names compatible with D2), Jan 2023 → AS_OF 2026-12-01, about 1.3M bookings | Integration with the GRI platform |
+From the repository root, install the forecasting extras and build an accepted bundle. Set `DB_PATH` to reuse a generated catalog at another path. Forecast training opens the catalog read-only.
 
-Track B includes climate seasonality, US holidays (Thanksgiving, Christmas, July 4), spring break, Easter, one local event per resort, 3% yearly growth, AR(1) demand shocks, capacity limits, planned renovations (announced 120 days ahead) and an unannounced storm (Sep 2025). Lead times, stay lengths and the cancel-by-lead curve are measured on Track A. Defects are injected (duplicates, zero nights, bad or missing ADR, booking date after check-in), and every cleaning rule is logged in `data_quality.json`.
-
-**Assumptions:** public capacity = 99th percentile of nightly rooms (184 / 226). Revenue = cash room revenue (owner and token stays = 0). Thresholds and staffing ratio are in `forecast_config.yaml`.
-
-## Method
-* **On-the-books grid** for each (origin, stay date): rooms booked on or before the origin and not yet cancelled. All features use data dated at or before the origin. `tests/forecast/test_leakage.py` adds future bookings and asserts that the features at the origin don't change.
-* Approaches compared: seasonal naive (364 days earlier), pickup (rooms on the books + trailing 52-week pickup by weekday and horizon), SARIMAX (Fourier + holiday + weekday, ARMA(1,1)), global LightGBM without and with on-the-books features, LightGBM on pickup's leftover error, and an ensemble.
-* Hyperparameters were tuned on a validation window *before* the backtest (`tune.py`). Small trees won (15 leaves, learning rate 0.03, 300 trees, 50% feature sampling).
-* Rolling-origin backtest: forecast dates every 28 days, horizon 1–90, error by horizon band. The champion is chosen automatically and must pass the gate. Intervals come from backtest residuals by band, with coverage checked out of sample.
-
-## Results (WAPE in room-nights; lower is better)
-| Track | Seasonal naive | SARIMAX | LGBM no OTB | Pickup | LGBM full | Champion |
-|---|---|---|---|---|---|---|
-| A real, 2 hotels × 8 forecast dates | 14.2% | 14.8% | 13.3% | 9.3% | 9.4% | **Ensemble 7.9%** (−45% vs naive; 61–90 days 7.4% vs 10.7%) |
-| B synthetic, 40 resorts × 12 forecast dates | 14.4% | 11.5% | 11.4% | 4.8% | **4.2%** | **LGBM full** (−71%; 61–90 days 5.3% vs 14.5%) |
-
-Cash revenue WAPE: 13.2% vs 22.8% naive (real), 12.1% vs 23.8% (synthetic). Champion bias: −1.2% / −0.5%. 80% interval coverage on synthetic data: 78–79% per band. On real data it was 95–99%, so the ranges are too wide with only 8 forecast dates; this is a known limitation.
-
-**Takeaways:** rooms already on the books is the decisive signal (with on-the-books features, error drops by more than half on synthetic data and by about 30% on real data). Pickup wins the first 30 days on real data, while LightGBM and the ensemble win further out. SARIMAX does no better than the naive baseline. Synthetic results are better than real ones because simulated booking behaviour is stable; quote the real-data numbers as the expected accuracy.
-
-## D4 integration
-`evaluation/test_forecast_gate.py` + `forecast_thresholds.yaml` cover: improvement vs naive (≥15% synthetic, ≥20% real), champion no worse than naive at 61–90 days, |bias| ≤ 6%, interval coverage between 65% and 95%, output validity, and a registered champion. `registry.py` keeps a versioned file registry (metadata, metrics, LightGBM boosters) and an optional MLflow mirror (`GRI_MLFLOW=1`). CI workflow: `.github/workflows/forecast.yml`. The batch job resumes from a per-origin cache.
-
-## Run
+```sh
+make setup
+.venv/bin/python -m pip install -r requirements-forecast.txt
+make data
+MOCK_LLM=true .venv/bin/python -m app.forecast.pipeline --fast
+MOCK_LLM=true .venv/bin/pytest -q tests/forecast evaluation/test_forecast_gate.py
+MOCK_LLM=true make api
 ```
-pip install -r requirements-forecast.txt
-python -m app.forecast.pipeline            # full run, about 15 min (resumable)
-python -m app.forecast.pipeline --fast     # CI smoke run, under 1 min
-pytest tests/forecast evaluation/test_forecast_gate.py
-uvicorn app.forecast.standalone:app        # or include app.forecast.api.router in app/main.py
-```
-Endpoints: `GET /forecast/health · /resorts · /occupancy/{resort_id} · /recommendations · /backtest · /data-quality`.
 
-## Limitations
-Real data covers only 2 hotels and 26 months. Synthetic accuracy proves the method, not GRI impact. Capacity is inferred for the public hotels. There is no price-elasticity model: the recommendations are rules, not optimisation. A pilot would measure forecast → decision → outcome.
+The fast profile uses the first ten catalog resorts in demo-first order and takes **7.8 s** in the recorded smoke run. For the full catalog and its per-resort SARIMAX benchmark, run `.venv/bin/python -m app.forecast.pipeline`. Both batches run offline after installation. The macOS LightGBM wheel requires an OpenMP runtime.
+
+Open [the web portal](http://localhost:8000/ui) and choose **Employee → Platform/Ops → Forecast**. The shared API mounts `GET /forecast/health`, `/forecast/resorts`, `/forecast/occupancy/{resort_id}`, `/forecast/recommendations`, `/forecast/backtest` and `/forecast/data-quality`. The Streamlit page is also available through `make ui` or by running it directly.
+
+```sh
+API_URL=http://localhost:8000 .venv/bin/python -m streamlit run frontend/pages/d1_forecast.py
+```
+
+## Data and forecast origin
+
+- The platform clock is `app.config.settings.as_of`, normally `2026-12-01`. The last observable booking day is November 30. The forecast spans December 1 through February 28, 2027, inclusive. Each ISO stay date maps to one horizon and one canonical resort ID.
+- The simulator uses frozen booking-distribution parameters, seed 42, regional seasonality, holidays, local events, closures and room limits. It generates its own booking history in memory. D2 supplies identity, region, country and token eligibility through one read-only query. D2 inventory and the token ledger continue to supply bookable nights and RT rates.
+- A reservation enters the books when created and leaves on its cancellation date. Inventory becomes available to another booking on that date. Known closure dates enter the models on the announcement date. Cleaning resolves invalid booking dates and imputes missing cash rates from the resort and month.
+- Revenue measures cash room charges. Owner, exchange and token stays contribute zero cash room revenue. A pricing or channel recommendation is a proposal for an operator.
+
+## What the backtest measures
+
+At each origin the model trains only on observed stay dates through that day. Forecast methods include same-weekday last year, pickup, tree models with and without on-the-books features, pickup plus a learned correction, and an ensemble. Full runs also score SARIMAX. Among the four production candidates, room-night-weighted absolute percentage error selects the method on the early origins. All outcomes from those origins are known by the first scoring date. The release metrics use only the later origins.
+
+The API fields ending in `p50` carry point predictions from the selected regression or pickup method. A calibrated median would require a separate model or calibration check. Occupancy and cash ranges use residual quantiles in days 1–30, 31–60 and 61–90. Coverage is measured using earlier residuals on later forecasts. The published intervals then use all completed residuals. Nearby scoring origins share some stay dates, so the number of scored rows exceeds the number of independent nights.
+
+The release checks cover improvement over seasonal naive, long-range WAPE, signed occupancy bias, occupancy interval coverage and the complete catalog-by-date grid. The artifact gate also checks ISO dates, finite ordered occupancy and cash ranges, the model version, registry and booster files. Revenue accuracy and revenue coverage are reported. The thresholds are in `evaluation/forecast_thresholds.yaml`.
+
+## Full release results
+
+The selected residual model reached **4.05% occupancy WAPE** versus **14.2%** for seasonal naive, a **71.5% reduction**. The forecast passed the release gate and covered **40 resorts × 90 days**. The simulator produced **1.33 million bookings**. All **40/40** resort IDs joined to D2.
+
+| Horizon | Occupancy WAPE |
+|---|---:|
+| Days 1–30 | 2.6% |
+| Days 31–60 | 4.1% |
+| Days 61–90 | 5.4% |
+
+The measured full pipeline took **490 s**. It scored **21,600 resort-day predictions** across six later origins. The full-run cash WAPE was **10.72%** versus **22.47%** for seasonal naive. Inspect `backtest.json`, `data_quality.json` and `registry.json` in the accepted run bundle. [Model and artifact checks](../evaluation/test_forecast_gate.py) · [Thresholds](../evaluation/forecast_thresholds.yaml)
+
+## Artifacts and operations
+
+The default output root is `private_data/forecast`. Each run writes a fresh `runs/<version>/` bundle containing the forecast, summaries, proposed actions, data-quality report, backtest, diagnostics, model files and registry. Accepted runs atomically publish a pointer. The reader prefers the full pointer and falls back to an accepted smoke pointer. A failed candidate exits nonzero and leaves the previous pointer intact. Set `GRI_FORECAST_ARTIFACTS` to a specific version directory to evaluate that exact candidate.
+
+The API reads one selected version per request and caches parsed files by path and modification time. An unavailable, rejected or wrong-date bundle returns HTTP 503. Training recomputes the folds on each run. D1 creates no tables in the shared database. The repository's core workflow installs only the base dependencies and skips the D1 tests and gate when the training extras are missing.
+
+## Archived benchmark
+
+`artifacts/forecast/` preserves an earlier experiment with a different catalog and scoring protocol. Generate a new bundle with the commands above for the shared API. The current historical-format reader uses a capacity cutoff and the tuning path evaluates on dates before model selection.
