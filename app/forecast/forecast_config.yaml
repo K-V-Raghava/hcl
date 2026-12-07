@@ -1,0 +1,53 @@
+# D1 Occupancy & Revenue Forecasting: configuration.
+# Every value marked "assumption" is a design choice to validate with GRI, not a measured fact.
+
+as_of: "2026-12-01"          # frozen clock shared with D2/D3 (DESIGN.md section 6)
+history_start: "2023-01-01"  # first stay date simulated for synthetic GRI data
+horizon_days: 90             # brief requirement: next 90 days
+horizon_bands: [[1, 30], [31, 60], [61, 90]]
+seed: 42
+
+synthetic:
+  n_resorts: 40
+  units_min: 40              # assumption: room units per resort
+  units_max: 180
+  growth_per_year: 0.03      # assumption: demand trend
+  # Segment mix of stays (assumption). Owner and token stays bring no cash room revenue.
+  segment_mix: {owner: 0.30, cash: 0.45, token: 0.18, exchange: 0.07}
+  defects:                   # deliberately injected so the cleaning step has real work
+    duplicate_rate: 0.004
+    missing_adr_rate: 0.006
+    bad_adr_rate: 0.003
+    zero_nights_rate: 0.002
+    created_after_checkin_rate: 0.001
+
+public:
+  url: "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2020/2020-02-11/hotels.csv"
+  path: "data/external/hotel_booking_demand.csv"
+  capacity_quantile: 0.99    # assumption: room count = 99th percentile of nightly occupied rooms
+  adr_cap: 1000              # ADR above this is treated as an entry error
+
+model:
+  origin_step_days: 7        # one training sample set per week of forecast origins
+  lgbm:                      # chosen by app/forecast/tune.py on a pre-backtest validation window
+    n_estimators: 300
+    learning_rate: 0.03
+    num_leaves: 15
+    min_child_samples: 200
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.5
+    reg_lambda: 1.0
+  backtest:
+    synthetic_origins: 12    # rolling origins, every 28 days, ending 91 days before as_of
+    public_origins: 8
+    step_days: 28
+  interval: [0.10, 0.90]     # 80% prediction interval from backtest residuals
+
+recommendations:
+  high_occupancy: 0.90       # assumption: thresholds agreed with revenue management
+  low_occupancy: 0.55
+  pace_up: 0.05              # on-the-books vs same time last year
+  pace_down: -0.05
+  rooms_per_attendant: 15    # assumption: housekeeping productivity per shift
+  wide_interval: 0.25
