@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+data/gri.db
+data/external/*.csv
+artifacts/forecast/cache/
+artifacts/forecast/models/
+artifacts/forecast/*.csv.gz
