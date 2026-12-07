@@ -1,0 +1,13 @@
+# D1 forecasting (pinned to the versions tested on 2026-12-07)
+pandas>=2.2
+numpy>=1.26
+lightgbm>=4.5
+statsmodels>=0.14
+holidays>=0.60
+scikit-learn>=1.5
+pyyaml>=6
+fastapi>=0.110
+pydantic>=2.6
+httpx>=0.27
+pytest>=8
+# optional: streamlit, plotly (UI) and mlflow (registry mirror, GRI_MLFLOW=1)

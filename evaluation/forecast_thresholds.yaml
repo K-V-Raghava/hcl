@@ -1,0 +1,20 @@
+# D1 release gate thresholds (read by evaluation/test_forecast_gate.py and app/forecast/pipeline.py).
+# A model version becomes champion only if every check passes. Values are targets set by the team,
+# tuned to be meaningful but not brittle; change them with a reviewed PR.
+
+synthetic:
+  min_improvement_vs_naive: 0.15   # champion WAPE (all horizons) at least 15% below seasonal naive
+public:
+  min_improvement_vs_naive: 0.20   # on real hotel data
+
+fast:                              # CI smoke run (10 resorts, 4 origins, small model)
+  min_improvement_vs_naive: 0.10
+
+interval:
+  nominal: 0.80
+  min_coverage: 0.65               # out-of-sample coverage of the 80% interval, any band
+  max_coverage: 0.95
+
+validity:
+  horizon_days: 90
+  max_abs_bias: 0.06               # |sum(f - y)| / sum(y) for the champion
