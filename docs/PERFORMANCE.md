@@ -25,7 +25,7 @@ We judge **our code's time** separately from the model's: `code_ms = total_ms - 
 |---|---|---|
 | Our code per request (6 demo questions, live) | 0.7-8.8 ms, median 3.4 ms | scratch `live_codetime.py`, trace `stage_ms` |
 | Model share of end-to-end time | 99.9% | same run |
-| Live release gate (18 cases) | end-to-end p95 12.2 s; 7.5k tokens in / 1.1k out; $0 (free model) | `MOCK_LLM=false pytest evaluation/test_gate.py` |
+| Live release gate (20 cases, after fixes) | passed; end-to-end p95 6.7 s, **our code p95 5.3 ms**, model p95 6.7 s; 9.1k tokens in / 1.3k out; $0 (free model). First run (18 cases): p95 12.2 s | `MOCK_LLM=false pytest evaluation/test_gate.py`, report `code_p95_ms` / `llm_p95_ms` |
 | Code p95 in the mock gate | 1.2 ms | `evaluation/report.json`, `code_p95_ms` |
 
 Model latency is a provider choice (`LLM_MODEL` in `.env`), not code. The 5 s answer target is therefore judged on a faster model; our code stays under 10 ms.
