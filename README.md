@@ -43,3 +43,9 @@ make perf-http   # live API with a simulated 300 ms provider (MOCK_LLM_LATENCY_M
 Budgets and how to read the report: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 With `MOCK_LLM=true`, answers that used the LLM are labelled `mock: true`; they are never presented as real AI output.
+
+## Use a real model
+Set these in `.env` (never commit it): `MOCK_LLM=false`, `LLM_PROVIDER=openrouter`, `LLM_MODEL=<openrouter model id>`,
+`LLM_API_KEY=<key>`, and optionally `LLM_LABEL_MODEL` and `LLM_REASONING_EFFORT=low` for reasoning models.
+A key alone keeps mock mode on. Tests always run in mock mode unless you pass `MOCK_LLM=false` explicitly.
+Only synthetic data and masked questions (names, emails, phone and card numbers removed) are sent, and requests are routed only to providers that don't keep prompts.
