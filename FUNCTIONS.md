@@ -29,10 +29,17 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `search_policies(conn, query, k=5, as_of=AS_OF) -> list[Evidence]` | BM25 (headings weighted) over chunks in force on as_of, re-ranked by authority policy > guide > faq | test_search_* |
 | `recall_and_mrr(results, gold, k=5)` | Recall@k and MRR for the gate | test_recall_and_mrr |
 
-## Concierge (app/agent/, WP4)
+## Concierge (app/agent/, WP4 + A1/A1b)
 | Function | File | What it does | Tested by |
 |---|---|---|---|
-| `answer(conn, question, member_id) -> AskResponse` | concierge.py | Routes, looks up, searches, drafts (LLM or labelled mock), verifies, finishes one trace | tests/test_agent.py, gate |
+| `answer(conn, question, member_id, session_id=None) -> AskResponse` | concierge.py | Routes, looks up, searches, drafts (LLM or labelled mock), verifies, finishes one trace; a session follow-up reuses the last turn's region and dates; only fully verified policy answers are cached | tests/test_agent.py, test_concierge_extras.py, gate |
+| `_policy(conn, question, member_id, intent, records, tracer)` | concierge.py | Searches each explicit sub-question separately (at most 2), keeps the most authoritative in-force passage, makes one drafting call, then verifies | test_each_question_needs_its_own_evidence |
+| `_policy_parts(question, intent)` / `_subjects(question)` | concierge.py | Splits "X? and Y?" into at most two parts, each with its own route | test_each_question_needs_its_own_evidence |
+| `_authoritative_hits(conn, hits, question, intent)` | concierge.py | BR4: when sections disagree, policy beats guide beats FAQ; the losers are named in the reason (`conflict_flagged`) | test_authority_conflict |
+| `_on_topic(intent, wanted, text, section)` / `_select_quotes(...)` | concierge.py | Precision-first relevance check: a quote must contain the requested kind of fact (fee, time, refund, expiry) and cover the question's subject, or that part abstains | test_rule_applies_to_the_requested_subject |
+| `_verified(draft, evidence, records, intent, question, eligible)` | concierge.py | Shows only quotes that passed verify_claims and the topic check; numbers must come from lookups or quotes; an unsupported part says so | test_claim_strips_and_number_bounds |
+| `_policy_key(conn, question)` | concierge.py | Cache key: question, as_of, index fingerprint (db path + mtime), prompt hash, model | test_cache_date_and_index, test_policy_hit_skips_both_models |
+| `_policy_text(masked)` / `_model_question(question)` / `_mask_number(match)` | concierge.py | BR11: masks phone and account-like numbers before the LLM sees them; masked clauses add no search terms | test_contact_clause_has_no_search_terms, test_private_numbers_masked_at_model_boundary |
 | `policy_query(question, intent)` | concierge.py | Question + the rule words the intent needs (upgrade -> tier rule) | gate retrieval |
 | `label(question)` | router.py | Ordered keyword rules -> intent, or None for the LLM fallback | test_router_labels |
 | `other_member_id(question, member_id)` | router.py | Finds another member's id so the request is refused before any lookup | test_other_member_refusal_precedes_io |
@@ -40,7 +47,8 @@ One line per public function, so anyone can find and explain any piece. Update t
 | `get_balance(conn, member_id, as_of)` | tools.py | Balance and FIFO tokens expiring in 30 days | test_fifo_balance_and_expiry |
 | `get_profile(conn, member_id)` / `completed_nights(conn, member_id, year)` | tools.py | Tier, dues, home region (never name/email); completed nights in a year | test_profile_and_completed_nights |
 | `find_resorts(...)` / `check_availability(conn, region, start, end)` | tools.py | Resorts by region/token acceptance; resorts free every night of a stay | test_available_every_night |
-| `verify_claims(claims, evidence)` | verify.py | Keeps a claim only if its chunk was retrieved and its quote is in that chunk word for word | test_claim_strips_and_number_bounds |
+| `mentions_place(text, place)` / `resort_mentions(question, resort)` | tools.py | Whole-word place matching ("Vail" never matches "availability"); finds a named resort or city in the question | test_named_destination |
+| `verify_claims(claims, evidence)` / `source_sentences(text)` | verify.py | Keeps a claim only if its chunk was retrieved and its quote is a complete sentence of that chunk, word for word | test_claim_strips_and_number_bounds |
 | `is_injection_like(text)` / `unsupported_numbers(answer, allowed)` | verify.py | Instruction-like text filter; numbers not backed by lookups or quotes | test_airport_canary_and_unanswerable |
 | templates (`balance`, `availability`, `upgrade`, `token_use`, `handoff`, `other_member`, `out_of_scope`, `abstain`) | templates.py | Deterministic answer text, 0 LLM calls | test_lookup_responses |
 
